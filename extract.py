@@ -41,4 +41,4 @@ def extract_observable_targets(save=True):
 
 
 if __name__ == "__main__":
-    extract_observable_targets(save=True)
+    extract_observable_targets()

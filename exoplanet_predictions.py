@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -25,7 +26,11 @@ from repository_paths import get_repository_path
 DATA_DIR = get_repository_path()
 plt.rcParams['figure.figsize'] = [10, 5]
 
-rng = np.random.default_rng()
+seed = os.environ.get("AEGIS_SEED")
+rng = np.random.default_rng(None if seed is None else int(seed))
+sample_count = int(os.environ.get("AEGIS_MC_SAMPLES", "10000"))
+if sample_count < 1:
+    raise ValueError("AEGIS_MC_SAMPLES must be positive")
 
 # LOFAR:
 sensitivities_path = DATA_DIR / "sensitivities.csv"
@@ -89,15 +94,40 @@ MWA["RMS Noise"] *= np.sqrt((2 / integration_time)) * 10 ** (-3) * 5
 filename = str(DATA_DIR / "NASA3004.csv")
 print(f"Reading from {filename}...")
 df = pd.read_csv(filename, comment="#")
-windfile = str(DATA_DIR / ("new_wind_info" + Path(filename).stem[4:] + ".txt"))
+windfile = str(DATA_DIR / f"stellar_wind_predictions_{Path(filename).stem[4:]}.tsv")
 
-headers_to_find = ["pl_name", "pl_orbper", "pl_orbsmax", "pl_radj", "pl_bmassj", "pl_bmassprov", "pl_dens", "st_rad",
-                   "st_mass", "st_age", "sy_dist"]
-indices = [df.columns.get_loc(header) for header in headers_to_find]
-pl_name, pl_orbper, pl_orbsmax, radius, pl_bmassj, pl_bmassprov, dens, st_rad, st_mass, st_age, distance = indices
+measurement_columns = ["pl_orbper", "pl_orbsmax", "pl_radj", "pl_bmassj", "pl_dens", "st_mass", "st_age", "st_rad"]
+required_columns = ["pl_name", "pl_bmassprov", "sy_dist"] + measurement_columns
+required_columns += [column + suffix for column in measurement_columns for suffix in ("err1", "err2")]
+missing_columns = sorted(set(required_columns) - set(df.columns))
+if missing_columns:
+    raise ValueError(f"Catalog is missing required columns: {', '.join(missing_columns)}")
+for column in measurement_columns + ["sy_dist"]:
+    values = pd.to_numeric(df[column], errors="raise").to_numpy(dtype=float)
+    if not np.isfinite(values).all() or np.any(values <= 0.0):
+        raise ValueError(f"{column} must be finite and positive")
+for column in measurement_columns:
+    upper = pd.to_numeric(df[column + "err1"], errors="raise").to_numpy(dtype=float)
+    lower = pd.to_numeric(df[column + "err2"], errors="raise").to_numpy(dtype=float)
+    if np.isinf(upper).any() or np.isinf(lower).any():
+        raise ValueError(f"{column} uncertainties must be finite or missing")
+    if np.any(upper < 0.0) or np.any(lower > 0.0):
+        raise ValueError(f"{column} uncertainties must use nonnegative upper and nonpositive lower errors")
+    missing = np.isnan(upper) | np.isnan(lower)
+    with np.errstate(over="ignore", invalid="ignore"):
+        scales = (upper - lower) / 2.0
+    if not np.isfinite(scales[~missing]).all() or np.any(scales[~missing] < 0.0):
+        raise ValueError(f"{column} uncertainties must yield a finite, nonnegative scale")
 
 print(f"Reading from {windfile}...")
-wind_temperatures, wind_speeds = np.genfromtxt(windfile, usecols=(1, 2), skip_header=1, delimiter="\t", unpack=True)
+wind_table = pd.read_csv(windfile, sep="\t")
+if not df["pl_name"].reset_index(drop=True).equals(wind_table["Name"].reset_index(drop=True)):
+    raise ValueError("Wind table target names must match catalog order")
+wind_temperatures = wind_table["Corona Temp. (K)"].to_numpy(dtype=float)
+wind_speeds = wind_table["Wind Speed (km/s)"].to_numpy(dtype=float)
+if (not np.isfinite(wind_temperatures).all() or np.any(wind_temperatures <= 0.0)
+        or not np.isfinite(wind_speeds).all() or np.any(wind_speeds <= 0.0)):
+    raise ValueError("Wind temperatures and speeds must be finite and positive")
 
 # Plot initial distributions
 orbs = df["pl_orbper"].to_numpy()
@@ -191,55 +221,56 @@ insiders = set()
 # Calculate Frequencies and intensities
 for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanets from NASA file
 
-    name = j[pl_name]
+    row = j
+    name = row["pl_name"]
 
-    T_i = j[pl_orbper]
-    T_s = (j[pl_orbper + 1] - j[pl_orbper + 2]) / 2
+    T_i = row["pl_orbper"]
+    T_s = (row["pl_orbpererr1"] - row["pl_orbpererr2"]) / 2
     if np.isnan(T_s):
         T_s = T_i / 5
 
-    a_i = j[pl_orbsmax]
-    a_s = (j[pl_orbsmax + 1] - j[pl_orbsmax + 2]) / 2
+    a_i = row["pl_orbsmax"]
+    a_s = (row["pl_orbsmaxerr1"] - row["pl_orbsmaxerr2"]) / 2
     if np.isnan(a_s):
         a_s = a_i / 5
 
-    R_i = j[radius]
-    R_s = (j[radius + 1] - j[radius + 2]) / 2
+    R_i = row["pl_radj"]
+    R_s = (row["pl_radjerr1"] - row["pl_radjerr2"]) / 2
     if np.isnan(R_s):
         R_s = R_i / 5
 
-    if j[pl_bmassprov] == "Mass" or j[pl_bmassprov] == "Msin(i)/sin(i)":
-        M_i = j[pl_bmassj]
+    if row["pl_bmassprov"] == "Mass" or row["pl_bmassprov"] == "Msin(i)/sin(i)":
+        M_i = row["pl_bmassj"]
     else:
-        M_i = j[pl_bmassj] * 1.15  # Expected Value of the mass based on projected mass
-    M_ss = (j[pl_bmassj + 1] - j[pl_bmassj + 2]) / 2
+        M_i = row["pl_bmassj"] * 1.15  # Expected Value of the mass based on projected mass
+    M_ss = (row["pl_bmassjerr1"] - row["pl_bmassjerr2"]) / 2
     if np.isnan(M_ss):
         M_ss = M_i / 5
 
-    p_i = j[dens]
-    p_s = (j[dens + 1] - j[dens + 2]) / 2
+    p_i = row["pl_dens"]
+    p_s = (row["pl_denserr1"] - row["pl_denserr2"]) / 2
     if np.isnan(p_s):
         p_s = p_i / 5
 
-    M_s_i = j[st_mass]
-    M_s_s = (j[st_mass + 1] - j[st_mass + 2]) / 2
+    M_s_i = row["st_mass"]
+    M_s_s = (row["st_masserr1"] - row["st_masserr2"]) / 2
     if np.isnan(M_s_s):
         M_s_s = M_s_i / 5
 
-    t_i = j[st_age]
-    t_s = (j[st_age + 1] - j[st_age + 2]) / 2
+    t_i = row["st_age"]
+    t_s = (row["st_ageerr1"] - row["st_ageerr2"]) / 2
     if np.isnan(t_s):
         t_s = t_i / 5
 
-    Rs_i = j[st_rad]
-    Rs_s = (j[st_rad + 1] - j[st_rad + 2]) / 2
+    Rs_i = row["st_rad"]
+    Rs_s = (row["st_raderr1"] - row["st_raderr2"]) / 2
     if np.isnan(Rs_s):
         Rs_s = Rs_i / 5
 
     T_wind = wind_temperatures[i]
     v_wind = wind_speeds[i]
 
-    d = j[distance]
+    d = row["sy_dist"]
     d *= 3.261561
 
     freqs = []
@@ -250,37 +281,37 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
 
     high_var = ["AU Mic c", "V1298 Tau d", "V1298 Tau b", "V1298 Tau e", "V1298 Tau c"]
 
-    for k in range(10000):  # The loop for Monte Carlo iterations
+    for k in range(sample_count):  # The loop for Monte Carlo iterations
         T = rng.normal(T_i, T_s)
-        while T < 0:
+        while T <= 0:
             T = rng.normal(T_i, T_s)
 
         a = rng.normal(a_i, a_s)
-        while a < 0:
+        while a <= 0:
             a = rng.normal(a_i, a_s)
 
         R = rng.normal(R_i, R_s)
-        while R < 0:
+        while R <= 0:
             R = rng.normal(R_i, R_s)
 
         M = rng.normal(M_i, M_ss)
-        while M < 0:
+        while M <= 0:
             M = rng.normal(M_i, M_ss)
 
         p = rng.normal(p_i, p_s)
-        while p < 0:
+        while p <= 0:
             p = rng.normal(p_i, p_s)
 
         M_s = rng.normal(M_s_i, M_s_s)
-        while M_s < 0:
-            M_s = rng.normal(M_i, M_s_s)
+        while M_s <= 0:
+            M_s = rng.normal(M_s_i, M_s_s)
 
         t = rng.normal(t_i, t_s)
-        while t < 0:
+        while t <= 0:
             t = rng.normal(t_i, t_s)
 
         Rs = rng.normal(Rs_i, Rs_s)
-        while Rs < 0:
+        while Rs <= 0:
             Rs = rng.normal(Rs_i, Rs_s)
 
         b0_exponent = rng.normal(-0.655, 0.045)  # Vidotto 2014

@@ -130,6 +130,7 @@ def draw_magnetosphere_sketch(output_path=None, show=False):
         plt.show()
     else:
         plt.close(fig)
+    return fig
 
 
 if __name__ == "__main__":

@@ -1,6 +1,4 @@
 import numpy as np
-import matplotlib as mpl
-import matplotlib.pyplot as plt
 from tdpy.exoplanet import keplerian_orbital_speed as keplerian
 
 
@@ -384,20 +382,6 @@ def complete(B, a, M, Mdot, D):
     return I
 
 
-# Plotting
-
-
-# mpl.use('Qt5Agg')
-
-mpl.rcParams["figure.autolayout"] = True
-
-
-# plt.rcParams['figure.figsize'] = [10, 5]
-
-# rc = {"font.family": "sans-serif", "font.weight": "light", "font.variant": "small-caps", "font.size": 10}
-# plt.rcParams.update(rc)
-
-
 def _style_noir_axis(ax, major_length, major_width, minor_length, minor_width):
     ax.grid(False)
     ax.tick_params(
@@ -432,11 +416,11 @@ def non_decreasing(x):
 def v_at_1_au(t):
     """
     Taken from Lynch2018, citing Newkirk1980
-    :param t: Age of the star in yr
+    :param t: Age of the star in Gyr
     :return: 1 AU speed of the stellar wind in km/s
     """
-    v0 = 3.971 * 10**3
-    tau = (2.56 * 10 ** (-2))
+    v0 = 3.971 * 10**3  # [km / s]
+    tau = (2.56 * 10 ** (-2))  # [Gyr]
     return v0 * (1 + t / tau) ** (-0.43)
 
 

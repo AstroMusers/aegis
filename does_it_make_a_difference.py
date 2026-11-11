@@ -13,7 +13,9 @@ df = pd.read_csv(filename, comment="#")
 windfile = DATA_DIR / f"stellar_wind_predictions_{Path(filename).stem[4:]}.tsv"
 
 print(f"Reading from {windfile}...")
-wind_temperatures, wind_speeds = np.genfromtxt(windfile, usecols=(1, 2), skip_header=1, delimiter="\t", unpack=True)
+wind_table = pd.read_csv(windfile, sep="\t")
+wind_temperatures = wind_table["Corona Temp. (K)"].to_numpy(dtype=float)
+wind_speeds = wind_table["Wind Speed (km/s)"].to_numpy(dtype=float)
 
 
 def default_calculate(name, burst=10, filename=filename):
@@ -23,7 +25,17 @@ def default_calculate(name, burst=10, filename=filename):
     # print(ind)
     T, a, R, p, M_s, t, Rs, = df.loc[ind, ["pl_orbper", "pl_orbsmax", "pl_radj", "pl_dens", "st_mass", "st_age", "st_rad"]]
     print(T, a, R)
-    T_wind, v_wind = wind_temperatures[ind], wind_speeds[ind]
+    catalog_path = Path(filename)
+    wind_path = catalog_path.with_name(f"stellar_wind_predictions_{catalog_path.stem[4:]}.tsv")
+    if wind_path.resolve() == windfile.resolve():
+        winds = wind_table
+    else:
+        print(f"Reading from {wind_path}...")
+        winds = pd.read_csv(wind_path, sep="\t")
+    matching_winds = winds.loc[winds["Name"] == name]
+    if len(matching_winds) != 1:
+        raise ValueError(f"Expected one wind prediction for {name!r}, found {len(matching_winds)}")
+    T_wind, v_wind = matching_winds.iloc[0][["Corona Temp. (K)", "Wind Speed (km/s)"]].astype(float)
     if (df.loc[ind, "pl_bmassprov"] == "Mass") or (df.loc[ind, "pl_bmassprov"] == "Msin(i)/sin(i)"):
         M = df.loc[ind, "pl_bmassj"]
     else:

@@ -125,6 +125,7 @@ def plot_parker_spiral(save=True, show=False):
         plt.show()
     else:
         plt.close(fig)
+    return fig
 
 
 def add_curved_arrow(ax, radius, start_angle, end_angle):
@@ -135,4 +136,4 @@ def add_curved_arrow(ax, radius, start_angle, end_angle):
 
 
 if __name__ == "__main__":
-    plot_parker_spiral(save=True, show=True)
+    plot_parker_spiral(show=True)

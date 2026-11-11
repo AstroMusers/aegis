@@ -238,6 +238,7 @@ def visibility_plot(results=None, save=False, show=False):
         plt.show()
     else:
         plt.close(fig)
+    return fig
 
 
 if __name__ == "__main__":

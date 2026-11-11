@@ -40,6 +40,8 @@ def test_extract_file_narration_respects_verbosity(tmp_path, monkeypatch, capsys
     final, more_info = extract.extract_observable_targets(save=True)
 
     assert len(final) == len(more_info) == 1
+    assert final["Phi (mJy)"].tolist() == [2.0]
+    assert more_info["L"].tolist() == [200.0]
     output_path = tmp_path / "obs_table.csv"
     assert output_path.is_file()
     if verbosity == "0":
@@ -50,3 +52,6 @@ def test_extract_file_narration_respects_verbosity(tmp_path, monkeypatch, capsys
             f"Reading from {tmp_path / 'detectables_both.csv'}...",
             f"Writing to {output_path}...",
         ]
+    print(f"Reading from {output_path}...")
+    with output_path.open(newline="", encoding="utf-8") as input_file:
+        assert [row["Phi (mJy)"] for row in csv.DictReader(input_file)] == ["2.0"]

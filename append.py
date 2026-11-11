@@ -1,5 +1,6 @@
 from pathlib import Path
 import pandas as pd
+from astropy import units as u
 
 from coordinate_formatting import (
     build_radio_catalog_table,
@@ -32,17 +33,17 @@ def append_predictions(save=True):
     df2 = df2[["Name", "Max. Frequency [MHz]", "Max. Flux Density [Jy]"]]
 
     final = build_radio_catalog_table(
-        df, df2, "Max. Frequency [MHz]", "Max. Flux Density [Jy]"
+        df, df2, "Max. Frequency [MHz]", "Max. Flux Density [Jy]", flux_unit=u.Jy
     )
 
     final["Mass (MJ)"] = final["Mass (MJ)"].apply(three_format)
-    final["a (AU)"] = (final["a (AU)"]*1e2).apply(one_format)
+    final["a (AU)"] = final["a (AU)"].apply(three_format)
 
     final["Radius (RJ)"] = final["Radius (RJ)"].apply(two_format)
     final["d (pc)"] = final["d (pc)"].apply(zero_format)
     final["t (Gyr)"] = final["t (Gyr)"].apply(two_format)
     final["vmax"] = final["vmax"].apply(two_format)
-    final["Phi (Jy)"] = (final["Phi (mJy)"]).apply(two_format)
+    final["Phi (Jy)"] = (final["Phi (mJy)"] / u.Jy.to(u.mJy)).apply(two_format)
 
     if save:
         output_path = DATA_DIR / "append_table.csv"
@@ -52,4 +53,4 @@ def append_predictions(save=True):
 
 
 if __name__ == "__main__":
-    append_predictions(save=True)
+    append_predictions()

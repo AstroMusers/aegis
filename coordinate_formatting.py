@@ -1,6 +1,7 @@
 """Shared coordinate and radio-catalog table helpers for Aegis."""
 
 import pandas as pd
+from astropy import units as u
 from tdpy.astro import format_equatorial_coordinates
 
 
@@ -16,21 +17,37 @@ def build_radio_catalog_table(
     predictions: pd.DataFrame,
     frequency_column: str,
     flux_column: str,
+    *,
+    flux_unit=None,
 ) -> pd.DataFrame:
-    """Merge radio predictions into the shared, sorted Aegis table schema."""
+    """Merge predictions into the shared schema with flux density in mJy.
+
+    The standard Jy column is recognized by name; other columns default to mJy.
+    Pass flux_unit for a differently named column or another flux-density unit.
+    """
     planet_columns = [
         "pl_name", "pl_bmassj", "pl_radj", "pl_orbsmax", "sy_dist", "st_age", "ra", "dec"
     ]
+    if not predictions["Name"].map(lambda name: isinstance(name, str) and bool(name.strip())).all():
+        raise ValueError("Prediction names must be nonblank strings")
     planet_rows = exoplanet_catalog[
         exoplanet_catalog["pl_name"].isin(predictions["Name"])
     ][planet_columns].copy()
     planet_rows.rename(columns={"pl_name": "Name"}, inplace=True)
     prediction_rows = predictions[
         ["Name", frequency_column, flux_column]
-    ].rename(columns={frequency_column: "nupeak (MHz)", flux_column: "Phi (mJy)"})
+    ].rename(columns={frequency_column: "nupeak (MHz)", flux_column: "Phi (mJy)"}).copy()
+    if not prediction_rows["Name"].isin(planet_rows["Name"]).all():
+        raise ValueError("Prediction names must match the exoplanet catalog")
+    if flux_unit is None:
+        flux_unit = u.Jy if flux_column == "Max. Flux Density [Jy]" else u.mJy
+    conversion = u.Unit(flux_unit).to(u.mJy)
+    if conversion != 1.0:
+        prediction_rows["Phi (mJy)"] = pd.to_numeric(prediction_rows["Phi (mJy)"]) * conversion
 
-    merged = pd.merge(planet_rows, prediction_rows, on="Name")
-    merged[["ra", "dec"]] = merged.apply(format_coords, axis=1)
+    merged = pd.merge(planet_rows, prediction_rows, on="Name", validate="one_to_one")
+    if not merged.empty:
+        merged[["ra", "dec"]] = merged.apply(format_coords, axis=1)
     merged["vmax"] = merged["nupeak (MHz)"]
     merged.columns = [
         "Name", "Mass (MJ)", "Radius (RJ)", "a (AU)", "d (pc)", "t (Gyr)",

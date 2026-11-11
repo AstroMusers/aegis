@@ -18,9 +18,9 @@ data = pd.read_csv(filename, comment="#")
 
 # Extract columns into separate arrays
 names = data['pl_name'].to_numpy()
-semis = data['pl_orbsmax'].to_numpy()
-masses = data['st_mass'].to_numpy()
-ages = data['st_age'].to_numpy()
+semis = data['pl_orbsmax'].to_numpy()  # [AU]
+masses = data['st_mass'].to_numpy()  # [M_sun]
+ages = data['st_age'].to_numpy()  # [Gyr]
 spects = data["st_spectype"].fillna("NA").to_numpy()
 specs = np.array([s[0] for s in spects])
 
@@ -56,8 +56,8 @@ def profile_plot(dfs, save=False, show=False):
         ax.set_xlim(3e-5, 50)
         retro_noir(ax)
 
-    fig.supylabel("Parker Wind Speed (km/h)")
-    fig.supxlabel("Distance From Host Star (AU)")
+    fig.supylabel(r"Parker Wind Speed [km s$^{-1}$]")
+    fig.supxlabel("Distance From Host Star [AU]")
     fig.suptitle("\n")
     lines_labels = [ax.get_legend_handles_labels() for ax in fig.axes]
     lines, labels = [sum(lol, []) for lol in zip(*lines_labels)]
@@ -74,17 +74,18 @@ def profile_plot(dfs, save=False, show=False):
         plt.show()
     else:
         plt.close(fig)
+    return fig
 
 
 def run_wind_simulation(save=True, show=False):
-    targets = np.vectorize(v_at_1_au)(ages)
+    targets = np.vectorize(v_at_1_au)(ages)  # [km / s]
 
-    temperatures = []
+    temperatures = []  # [K]
 
     for i in range(len(ages)):
-        v = targets[i]
-        M = masses[i]
-        t = ages[i]
+        v = targets[i]  # [km / s]
+        M = masses[i]  # [M_sun]
+        t = ages[i]  # [Gyr]
 
         def func(T):
             T = 10**T
@@ -92,7 +93,7 @@ def run_wind_simulation(save=True, show=False):
 
         guess = np.array([6.74])
         soln = fsolve(func, guess)
-        actual = 10**soln[0]
+        actual = 10**soln[0]  # [K]
         temperatures.append(actual)
 
     radial_ranges = []
@@ -102,10 +103,10 @@ def run_wind_simulation(save=True, show=False):
     for j in range(len(ages)):
         M = masses[j]
         t = ages[j]
-        T = temperatures[j]
-        a = semis[j]
+        T = temperatures[j]  # [K]
+        a = semis[j]  # [AU]
 
-        r_c = critical_radius(M, T)
+        r_c = critical_radius(M, T)  # [AU]
 
         def fn(v, r, T, M):
             v = 10**v
@@ -131,8 +132,8 @@ def run_wind_simulation(save=True, show=False):
 
         speed_functions.append(v_for_r)
 
-        r_values = np.logspace(np.log10(0.1*r_c), np.log10(200*r_c), 100)
-        v_values = [v_for_r(r) for r in r_values]
+        r_values = np.logspace(np.log10(0.1*r_c), np.log10(200*r_c), 100)  # [AU]
+        v_values = [v_for_r(r) for r in r_values]  # [km / s]
 
         radial_ranges.append(r_values)
         wind_speeds.append(v_values)
@@ -150,7 +151,7 @@ def run_wind_simulation(save=True, show=False):
     grouped = df.groupby("specs")
     dfs = {category: group.reset_index(drop=True) for category, group in grouped}
 
-    profile_plot(dfs, save=save, show=show)
+    figure = profile_plot(dfs, save=save, show=show)
 
     problem = False
     for i in range(len(wind_speeds)):
@@ -163,13 +164,13 @@ def run_wind_simulation(save=True, show=False):
         print("All good, fantastic work!")
         speeds_at_distance = []
         for i in range(len(wind_speeds)):
-            a = semis[i]
+            a = semis[i]  # [AU]
             speed_function = speed_functions[i]
-            v = speed_function(a)
+            v = speed_function(a)  # [km / s]
             speeds_at_distance.append(v)
 
-    temperatures = np.round(np.array(temperatures))
-    speeds_at_distance = np.round(np.array(speeds_at_distance))
+    temperatures = np.round(np.array(temperatures))  # [K]
+    speeds_at_distance = np.round(np.array(speeds_at_distance))  # [km / s]
     results = np.vstack((names, temperatures, speeds_at_distance))
     results = results.T
 
@@ -188,7 +189,8 @@ def run_wind_simulation(save=True, show=False):
     wind_npz_path = DATA_DIR / "taub_wind.npz"
     print(f"Writing to {wind_npz_path}...")
     np.savez(wind_npz_path, ranges=radial_ranges[index], speeds=wind_speeds[index])
+    return figure
 
 
 if __name__ == "__main__":
-    run_wind_simulation(save=True, show=True)
+    run_wind_simulation(show=True)

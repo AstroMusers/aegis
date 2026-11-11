@@ -117,7 +117,7 @@ def minor_tick_format(x, pos):
     return ""
 
 @plot_style()
-def outcome_dist_hists(intensities, which, magnetic_fields, save=False, typeplotback=None):
+def outcome_dist_hists(intensities, which, magnetic_fields, save=False, typeplotback=None, return_figure=False):
     if typeplotback is not None:
         configure_plot_style(typeplotback)
     foreground = plot_background_colors()[1]
@@ -173,6 +173,8 @@ def outcome_dist_hists(intensities, which, magnetic_fields, save=False, typeplot
         print(f"Writing to {output_path}...")
         plt.savefig(output_path, facecolor=fig1.get_facecolor())
 
+    if return_figure:
+        return fig1
     plt.show()
 
 
@@ -182,7 +184,7 @@ def is_within_limits(x, y, xlim, ylim):
 
 # The following function is a truly badly-written one. I have stopped caring for its readability at this point. Sorry about this. At least it gets the job done.
 @plot_style()
-def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False, fix_lim=False, strict=False, others=0, typeplotback=None):
+def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False, fix_lim=False, strict=False, others=0, typeplotback=None, return_figure=False):
     if typeplotback is not None:
         configure_plot_style(typeplotback)
     foreground = plot_background_colors()[1]
@@ -319,8 +321,8 @@ def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False,
         x_lba.extend(x)
         y_lba.extend(y)
 
-    ax0.plot(x_lba, y_lba, linestyle="-", color="red", linewidth=0.5)
-    ax0.fill_between(x_lba, y_lba, 10 ** 6, color="red", alpha=0.1, label="LOFAR LBA")
+    ax0.plot(x_lba, y_lba, linestyle="-", color="#FF5B6E", linewidth=0.8)
+    ax0.fill_between(x_lba, y_lba, 10 ** 6, color="#FF5B6E", alpha=0.22, label="LOFAR LBA")
 
     x_hba = []
     y_hba = []
@@ -329,33 +331,33 @@ def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False,
         y = np.linspace(L_EU_2[i], L_EU_2[i + 1], 50).tolist()
         x_hba.extend(x)
         y_hba.extend(y)
-    ax0.plot(x_hba, y_hba, linestyle="-", color="purple", linewidth=0.5)
-    ax0.fill_between(x_hba, y_hba, 10 ** 6, color="purple", alpha=0.1, label="LOFAR HBA")
+    ax0.plot(x_hba, y_hba, linestyle="-", color="#D77BFF", linewidth=0.8)
+    ax0.fill_between(x_hba, y_hba, 10 ** 6, color="#D77BFF", alpha=0.22, label="LOFAR HBA")
 
     # x_nenu = np.linspace(NenuFreq[0], NenuFreq[1], 100)
     # y_nenu = np.linspace(NenuNoise[0], NenuNoise[1], 100)
     x_nenu = NenuFreq
     y_nenu = NenuNoise
-    ax0.plot(x_nenu, y_nenu, "g-", linewidth=0.5)
-    ax0.fill_between(x_nenu, y_nenu, 10 ** 6, color="green", alpha=0.1, label="NenuFAR")
+    ax0.plot(x_nenu, y_nenu, color="#5BFF8F", linewidth=0.8)
+    ax0.fill_between(x_nenu, y_nenu, 10 ** 6, color="#5BFF8F", alpha=0.22, label="NenuFAR")
 
     for i in range(4):
         x = uGMRT["Frequencies"][i]
         y = uGMRT["RMS Noise"][i]
-        plt.plot(x, y, "b-", linewidth=0.5)
+        ax0.plot(x, y, color="#38CFFF", linewidth=0.8)
         if i == 0:
-            ax0.fill_between(x, y, 10 ** 6, color="blue", alpha=0.1, label="uGMRT")
+            ax0.fill_between(x, y, 10 ** 6, color="#38CFFF", alpha=0.22, label="uGMRT")
         else:
-            ax0.fill_between(x, y, 10 ** 6, color="blue", alpha=0.1)
+            ax0.fill_between(x, y, 10 ** 6, color="#38CFFF", alpha=0.22)
 
     for i in range(5):
         x = MWA["Frequencies"][i]
         y = MWA["RMS Noise"][i]
-        plt.plot(x, y, color=foreground, linestyle="-", linewidth=0.5)
+        ax0.plot(x, y, color="#E6F1F1", linestyle="-", linewidth=0.8)
         if i == 0:
-            ax0.fill_between(x, y, 10 ** 6, color="grey", alpha=0.1, label="MWA")
+            ax0.fill_between(x, y, 10 ** 6, color="#E6F1F1", alpha=0.22, label="MWA")
         else:
-            ax0.fill_between(x, y, 10 ** 6, color="grey", alpha=0.1)
+            ax0.fill_between(x, y, 10 ** 6, color="#E6F1F1", alpha=0.22)
 
     # ax0.fill_between(Freq_1, L_EU_1, 10**6, color="red", alpha=0.1, label="LOFAR LBA")
     # ax0.fill_between(Freq_2, L_EU_2, 10**6, color="purple", alpha=0.1, label="LOFAR HBA")
@@ -436,8 +438,6 @@ def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False,
         ax0.annotate("", xy=(center_x * avg_err[0], center_y), xytext=(center_x * avg_err[1], center_y),
                      arrowprops=arrowprops)
 
-        ax0.legend(loc="center right", bbox_to_anchor=(1, 0.3), fontsize=11, frameon=True, shadow=True, ncol=1)
-
         xmin, xmax = ax0.get_xlim()
 
         # ax0.annotate("Observable From Ground", xy=(np.sqrt(xmax*10), max(df.y)*1.5),
@@ -459,6 +459,28 @@ def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False,
                  bbox=dict(facecolor='none', edgecolor='red', boxstyle='sawtooth')
                  )
 
+    if not zoom:
+        dsa_flux_limit = 10e-6  # [Jy], 5 sigma in 15 minutes
+        y_min, y_max = ax0.get_ylim()
+        dsa_ymin = np.clip(
+            (np.log10(dsa_flux_limit) - np.log10(y_min)) /
+            (np.log10(y_max) - np.log10(y_min)), 0, 1,
+        )
+        ax0.axvspan(
+            700, 2000, ymin=dsa_ymin, ymax=1,
+            color="#FFC857", alpha=0.12, zorder=0,
+            label="DSA-2000 · Hallinan et al. 2019",
+        )
+        ax0.plot([700, 2000], [dsa_flux_limit, dsa_flux_limit],
+                 color="#FFC857", linewidth=1.2, linestyle="--", zorder=0.5)
+        ax0.annotate(
+            "10 μJy (5σ)", xy=(700, dsa_flux_limit),
+            xytext=(1900, dsa_flux_limit * 2.5), color="#FFC857",
+            fontsize=9, ha="right", va="bottom",
+        )
+        ax0.legend(loc="upper left", bbox_to_anchor=(0.02, 0.98), fontsize=10,
+                   frameon=True, shadow=True, ncol=1)
+
     ax0.set_xlabel("Maximum Emission Frequency [MHz]")
     ax0.set_ylabel("Radio Flux Density [Jy]")
     retro_noir(ax0)
@@ -477,6 +499,8 @@ def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False,
         print(f"Writing to {output_path}...")
         plt.savefig(output_path, facecolor=fig0.get_facecolor())
 
+    if return_figure:
+        return fig0
     plt.show()
 
 

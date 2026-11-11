@@ -97,6 +97,8 @@ def test_plot_functions_honor_requested_theme(plot_functions, monkeypatch, tmp_p
             assert axis.xaxis.label.get_color() == foreground
             assert axis.yaxis.label.get_color() == foreground
             assert all(spine.get_edgecolor() == to_rgba(foreground) for spine in axis.spines.values())
+            assert not any(line.get_visible() for line in axis.get_xgridlines())
+            assert not any(line.get_visible() for line in axis.get_ygridlines())
         FigureCanvasAgg(figure).draw()
         np.testing.assert_array_equal(np.asarray(figure.canvas.buffer_rgba())[0, 0],
                                       np.array(to_rgba(background)) * 255)
@@ -144,6 +146,68 @@ def test_plot_functions_honor_requested_theme(plot_functions, monkeypatch, tmp_p
                 assert capsys.readouterr().out == ''
         finally:
             plt.close('all')
+
+
+def test_radio_population_plot_shows_brighter_bands_and_dsa_coverage(plot_functions):
+    plot_functions['plot_background_colors'] = plot_background_colors
+    plot_functions['y_both_minerr'] = np.full(3, 0.0001)
+    plot_functions['y_both_maxerr'] = np.full(3, 0.0001)
+    data = pd.DataFrame({
+        'Names': ['Planet A', 'Planet B', 'Planet C'],
+        'l_mag': ['', '', ''], 'l_kin': ['', '', ''], 'l_both': ['', '', ''],
+        'x': [15.0, 40.0, 180.0], 'y_mag': [0.001, 0.01, 0.1],
+        'y_kin': [0.001, 0.01, 0.1], 'y_both': [0.001, 0.01, 0.1],
+        'd': [24.0, 36.0, 48.0], 's': [-2.0, -1.0, 0.0],
+    })
+    errors = [[np.full(3, 0.0001), np.full(3, 0.0001)] for _ in range(3)]
+    detections = pd.DataFrame({'Name': data['Names'], 'Freq': data['x'], 'Flux': data['y_both']})
+    figure = plot_functions['scatter_plot'](
+        data, 'both', errors, [np.ones(3), np.ones(3)], detections,
+        [1.0, 1.0, 1.0, 1.0], fix_lim=True,
+        typeplotback='dark', return_figure=True,
+    )
+    try:
+        axis = figure.axes[0]
+        dsa_band = next(
+                     (patch for patch in axis.patches
+                      if patch.get_label() == 'DSA-2000 · Hallinan et al. 2019'),
+            None,
+        )
+        assert dsa_band is not None
+        assert dsa_band.get_x() == 700
+        assert dsa_band.get_width() == 1300
+        assert dsa_band.get_alpha() == pytest.approx(0.12)
+        expected_ymin = (np.log10(1e-5) - np.log10(axis.get_ylim()[0])) / (
+            np.log10(axis.get_ylim()[1]) - np.log10(axis.get_ylim()[0])
+        )
+        assert dsa_band.get_y() == pytest.approx(expected_ymin)
+        assert dsa_band.get_height() == pytest.approx(1 - expected_ymin)
+        assert "Hallinan et al. 2019" in dsa_band.get_label()
+        assert any(text.get_text() == "10 μJy (5σ)" for text in axis.texts)
+        dsa_limit = next(
+            line for line in axis.lines
+            if np.array_equal(line.get_xdata(), [700, 2000])
+            and np.allclose(line.get_ydata(), 1e-5)
+        )
+        assert dsa_limit.get_linestyle() == "--"
+
+        observatory_bands = {
+            collection.get_label(): collection
+            for collection in axis.collections
+            if collection.get_label() in {'LOFAR LBA', 'LOFAR HBA', 'NenuFAR', 'uGMRT', 'MWA'}
+        }
+        assert set(observatory_bands) == {'LOFAR LBA', 'LOFAR HBA', 'NenuFAR', 'uGMRT', 'MWA'}
+        expected_colors = {
+            'LOFAR LBA': '#FF5B6E', 'LOFAR HBA': '#D77BFF',
+            'NenuFAR': '#5BFF8F', 'uGMRT': '#38CFFF', 'MWA': '#E6F1F1',
+        }
+        for label, collection in observatory_bands.items():
+            assert collection.get_alpha() == pytest.approx(0.22)
+            np.testing.assert_allclose(collection.get_facecolor()[0], to_rgba(expected_colors[label], 0.22))
+        legend_labels = {text.get_text() for text in axis.get_legend().get_texts()}
+        assert dsa_band.get_label() in legend_labels
+    finally:
+        plt.close(figure)
 
 
 @pytest.mark.parametrize('bad_errors', [

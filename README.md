@@ -15,7 +15,7 @@ The required packages are listed in `environment.yml` and `requirements.txt`.
 Start with a NASA Exoplanet Archive table containing the required system parameters. Save it as `NASA[sample].csv`, where `[sample]` is usually the download date in DDMM format. The scripts use that sample label to connect their inputs and outputs.
 
 ### Kaya and Daylan 2025
-Our [paper reproduction notebook](examples/reproduce_kaya_daylan_2025.ipynb)
+Our [paper figures notebook](examples/reproduce_kaya_daylan_2025.ipynb)
 walks through the run and displays its figures. The notebook calls the same
 [command-line script](examples/reproduce_kaya_daylan_2025.py), which produces
 the tables and numbered figures for [Kaya & Daylan (2025), *Radio prospects of
@@ -56,12 +56,14 @@ PDF because its archived individual Monte Carlo draws are not stored.
 Figure 3 uses illustrative vector lengths, not measured system parameters.
 These are regenerated scientific plots and a redrawn schematic, rather than
 pixel-identical copies of the typeset figures. Figure 6 alone is copied unchanged
-in the default run. `final-table.csv` reproduces Table 1, and
+in the default run. `final-table.csv` contains Table 1, and
 `table_2_space_candidates.csv` contains the five brightest 0.1-10 MHz targets of
 Table 2 with their uncertainties. The full machine-readable predictions remain
-in `Output Tables/all.csv`. `reproduction.json` records input SHA-256 hashes,
-package versions, result comparisons, and whether each figure was regenerated
-or reused.
+in `Output Tables/all.csv`. `reproduction.json` records input and local workflow
+source SHA-256 hashes, package versions, result comparisons, and whether each
+figure was regenerated or reused. The script compares the local source hashes
+at the beginning and end of the run and does not write a manifest if they differ.
+This check does not capture external dependencies or transient source changes.
 
 To rerun the radio predictions with 10,000 Monte Carlo draws per planet and
 regenerate the tau Boo b distribution, use
@@ -73,16 +75,17 @@ python examples/reproduce_kaya_daylan_2025.py --full --seed 2025 --output visual
 The seed fixes both the measurement draws and the Solar System spin sampling.
 Fresh results need not equal the archived realization because its random seed
 was not recorded. For a quick execution check, add `--samples 32`. Such a short
-run is unsuitable for reproducing the paper's numerical results. Fresh mode needs
+run is unsuitable for matching the paper's numerical results. Fresh mode needs
 only `NASA3004.csv`, `rotation.csv`, `sensitivities.csv`, and `nenufar.npz` as
 inputs. Its manifest records `archived_results` as null. The stellar wind solver
 can emit SciPy convergence warnings, which are left visible.
 
 ## Radio catalog
 
-We publish predictions for five selected targets in a searchable radio
-catalog. The page sorts by target, maximum frequency, or predicted flux and
-filters by name and frequency.
+The local searchable radio catalog contains predictions for five selected
+targets. The page sorts by target, coordinates, maximum frequency, or predicted
+flux and filters by name and frequency. An empty frequency bound leaves that end
+of the range open.
 
 The shared catalog table stores flux density in mJy. The standard prediction
 column in Jy is converted to mJy, while the published catalog reports Jy.
@@ -100,8 +103,8 @@ Rebuild the site data from `append_table.csv` with this command.
 python publish_radio_catalog.py --check-physicality
 ```
 
-The catalog is published at <https://astromusers.github.io/aegis/> when the
-GitHub Pages environment is enabled for this repository.
+The intended public URL is <https://astromusers.github.io/aegis/>. It returned
+404 on 2026-11-27; enabling GitHub Pages alone has not completed deployment.
 
 A repository maintainer can enable GitHub Pages with GitHub Actions as the
 publishing source in Settings > Pages, then rerun the **Publish Aegis radio
@@ -114,6 +117,15 @@ catalog** workflow. Generating the CSV and JSON alone does not enable hosting.
 
 ### Stellar wind
 `wind.py` calculates the stellar-wind temperature and speed at each planet's orbit with an isothermal Parker wind model (Parker 1958). It reads the NASA Exoplanet Archive sample and writes `stellar_wind_predictions_[sample].tsv` for the radio-emission calculation.
+Earlier versions could select the speed-solver branch at a planet's orbit using
+the final target's critical radius instead of that planet's. The two special
+initial guesses were also tied to row numbers rather than target names. The
+speed solver now checks convergence, the equation residual, and the intended
+subsonic or supersonic branch, using a bracketed root when needed. In the
+retained sample, the former orbital-speed solve for AF Lep b failed to converge
+and the one for PDS 70 b reported convergence with a large residual. The
+archived wind table and derived radio predictions have not been regenerated or
+revalidated since these fixes.
 
 ### Radio emission
 `exoplanet_predictions.py` propagates uncertainties in NASA Exoplanet Archive measurements through the magnetic-field and radio-emission models with Monte Carlo sampling. It calculates predictive distributions of emission frequency and radio flux density for each target.
@@ -128,10 +140,18 @@ Zero-width uncertainties are allowed, and sampled physical quantities must be
 positive.
 Negative stellar-mass draws are resampled from the stellar-mass distribution.
 Earlier runs instead used the planet-mass mean for those retries, so their
-predicted distributions may be affected. The archived results have not been
-regenerated. `exoplanet_predictions.py` reads the NASA Exoplanet Archive CSV,
+predicted distributions may be affected. A target enters the output when at
+least one draw meets the radio escape condition; reported percentiles use those
+retained draws. Five named high-variability targets bypass the escape condition.
+Earlier runs could omit a target when the last eligible draw failed even if an
+earlier draw passed. Earlier `all.npz` files also stored magnetic uncertainties
+in the kinetic uncertainty fields. The archived results have not been regenerated.
+`exoplanet_predictions.py` reads the NASA Exoplanet Archive CSV,
 defaults to 10,000 Monte Carlo draws, and accepts a different count through
-`AEGIS_MC_SAMPLES`. It writes `df1.csv` and `all.npz` for the population figures
+`AEGIS_MC_SAMPLES`. Set `AEGIS_SEED` to seed both the measurement draws and the
+spin samples. Reproducibility also depends on the input order and software
+versions; earlier seeded runs did not use this generator for spin samples.
+It writes `df1.csv` and `all.npz` for the population figures
 after propagating the catalog uncertainties and empirical Solar System spin
 distribution through the forward model.
 
@@ -146,7 +166,7 @@ to sample magnetic-field values consistent with each synthetic cutoff. The
 notebook illustrates likelihood and sampling. Its short chains are too brief to
 assess convergence.
 
-![Posterior field distributions for two explicitly synthetic radio-cutoff measurements](examples/visuals/aegis_synthetic_cutoff_field_posterior.png)
+![Posterior field distributions for two explicitly synthetic radio-cutoff measurements](examples/visuals/aegis_synthetic_cutoff_field_posterior_20261023_143616.png)
 
 ### Emission and observability figures
 `plotter.py` plots the Monte Carlo predictive emission-frequency and radio-flux distributions from `df1.csv` and `all.npz`. The `nenufar.npz` and `sensitivities.csv` inputs add the sensitivity limits of NenuFAR and other radio telescopes.
@@ -172,15 +192,18 @@ raise an error before they can become misleading error bars.
 `outcome_dist_hists()` and `scatter_plot()` use white backgrounds with black
 axes by default. Pass `typeplotback='dark'` for black backgrounds with white
 axes, including saved figures. They also inherit an enclosing TDpy
-`plot_style()` theme without changing later plots.
+`plot_style()` theme without changing later plots. The magnetic-field histogram
+uses half-decade bins that include the smallest and largest supplied values.
+The static scatter plot uses the supplied uncertainty arrays without modifying
+them, including when the input table has a non-default index.
 
 `parker_spiral.py` plots the interplanetary magnetic-field component at the orbit of tau Boo b from `taub_wind.npz`. `visibility.py` maps maximum elevation and time above 20 degrees for the considered telescopes using `obs_table.csv`. `radius_valley.py` compares the planetary radii and predicted magnetic-field strengths in `Output Tables/all.csv`. `sketch.py` draws the magnetized-exoplanet geometry.
 
 ### Monte Carlo sensitivity
 `does_it_make_a_difference.py` quantifies how Monte Carlo uncertainty propagation changes the predicted radio-emission distributions relative to calculations based only on nominal input values.
 Its `default_calculate()` function matches each planet by name to the wind table
-for the supplied NASA catalog. A missing or duplicate wind prediction raises an
-error instead of selecting another planet's wind.
+for the supplied NASA catalog. A missing or duplicate planet or wind prediction
+raises an error instead of selecting an ambiguous row.
 
 ## Output tables
 `exoplanet_predictions.py` estimates radio power from the magnetic and kinetic

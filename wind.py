@@ -2,10 +2,11 @@ from pathlib import Path
 import csv
 import numpy as np
 import matplotlib.pyplot as plt
-from scipy.optimize import fsolve
+from scipy.optimize import brentq, fsolve
 import pandas as pd
 from radio_module import *
-from repository_paths import get_repository_path
+from repository_paths import get_repository_path, wind_prediction_path
+from tdpy.numerics import find_nearest_index
 from tdpy.verbosity import print
 
 DATA_DIR = get_repository_path()
@@ -32,6 +33,49 @@ spectral_color = {"M": "xkcd:dark red",
                   }
 
 
+def parker_wind_residual(v, T, M, r, *, temperature_fit=False):
+    """Evaluate the Parker-wind residual for the temperature or speed fit."""
+    gravity = m_p * G * M if temperature_fit else 4 * (m_p * G * M)
+    return (v**2 * m_p / (k_b * T)) - np.log((v**2 * m_p / (k_b * T))) - 4 * np.log((4 * k_b * T * r) / (m_p * G * M)) - gravity / (4 * k_b * T * r) + 3
+
+
+def _solve_wind_speed(radius, temperature, mass, critical, target_name):
+    if not all(np.isfinite(value) and value > 0 for value in (radius, temperature, mass, critical)):
+        raise ValueError(f'Wind inputs must be finite and positive for {target_name}')
+    sonic_speed = sound_speed(temperature)
+    if radius < critical:
+        guess = 0
+    elif target_name in ('IRAS 04125+2902 b', 'CI Tau c'):
+        guess = 3.5
+    else:
+        guess = 3
+
+    def residual(log_speed):
+        return parker_wind_residual(10**log_speed, temperature, mass, radius)
+
+    solution, info, status, _ = fsolve(residual, np.array([guess]), full_output=True)
+    speed = 10**solution[0]
+    correct_branch = speed < sonic_speed if radius < critical else speed >= sonic_speed
+    if status == 1 and np.isfinite(speed) and correct_branch and abs(info['fvec'][0]) < 1e-6:
+        return speed
+
+    constant = 4 * (np.log(radius / critical) + critical / radius) - 3
+
+    def scaled_residual(log_ratio):
+        return np.exp(2 * log_ratio) - 2 * log_ratio - constant
+
+    boundary = -1. if radius < critical else 1.
+    while scaled_residual(boundary) < 0 and abs(boundary) < 256:
+        boundary *= 2
+    left, right = sorted((0., boundary))
+    log_ratio = brentq(scaled_residual, left, right)
+    speed = sonic_speed * np.exp(log_ratio)
+    final_residual = parker_wind_residual(speed, temperature, mass, radius)
+    if not np.isfinite(speed) or speed <= 0 or not np.isfinite(final_residual) or abs(final_residual) >= 1e-6:
+        raise RuntimeError(f'Could not solve wind speed for {target_name} at {radius} AU')
+    return speed
+
+
 def profile_plot(dfs, save=False, show=False):
 
     fig, axs = plt.subplots(2, 2, figsize=(6, 6), sharex=True, sharey=True)
@@ -41,7 +85,7 @@ def profile_plot(dfs, save=False, show=False):
     for k, (type, df) in enumerate(dfs.items()):
         ax = axs[k // 2, k % 2]
         for i in range(len(df.rs)):
-            crit_index = np.argmin(abs(df.rs[i] - df.rs[i][0]*10))
+            crit_index = find_nearest_index(df.rs[i], df.rs[i][0]*10)
             ax.plot(df.rs[i][crit_index], df.ws[i][crit_index], "k*", markersize=3, alpha=0.5)
             if i == 0 and k == 0:
                 ax.plot([], [], "k*", label="$r_c$", markersize=10)
@@ -89,7 +133,7 @@ def run_wind_simulation(save=True, show=False):
 
         def func(T):
             T = 10**T
-            return (v**2 * m_p / (k_b * T)) - np.log((v**2 * m_p / (k_b * T))) - 4 * np.log((4 * k_b * T * 1) / (m_p * G * M)) - (m_p * G * M) / (4 * k_b * T * 1) + 3
+            return parker_wind_residual(v, T, M, 1, temperature_fit=True)
 
         guess = np.array([6.74])
         soln = fsolve(func, guess)
@@ -108,27 +152,8 @@ def run_wind_simulation(save=True, show=False):
 
         r_c = critical_radius(M, T)  # [AU]
 
-        def fn(v, r, T, M):
-            v = 10**v
-            return (v**2 * m_p / (k_b * T)) - np.log((v**2 * m_p / (k_b * T))) - 4 * np.log((4 * k_b * T * r) / (m_p * G * M)) - 4 * (m_p * G * M) / (4 * k_b * T * r) + 3
-
-        def v_for_r(r, T=T, M=M):
-            fast_bois_3004 = [382, 1362]
-
-            if r < r_c:
-                guess = 0
-            else:
-                guess = 3
-                if j in fast_bois_3004:
-                    guess = 3.5
-
-            guess = np.array([guess])
-
-            def func(v):
-                return fn(v, r=r, T=T, M=M)
-
-            soln = fsolve(func, guess)
-            return 10**soln[0]
+        def v_for_r(r, T=T, M=M, target_critical_radius=r_c, target_name=names[j]):
+            return _solve_wind_speed(r, T, M, target_critical_radius, target_name)
 
         speed_functions.append(v_for_r)
 
@@ -175,9 +200,7 @@ def run_wind_simulation(save=True, show=False):
     results = results.T
 
     column_headers = ["Name", "Corona Temp. (K)", "Wind Speed (km/s)"]
-    windfile = str(
-        DATA_DIR / f"stellar_wind_predictions_{Path(filename).stem[4:]}.tsv"
-    )
+    windfile = str(wind_prediction_path(filename, directory=DATA_DIR))
     wind_output_path = Path(windfile)
     print(f"Writing to {wind_output_path}...")
     with wind_output_path.open(mode="w", newline="", encoding="utf-8") as output_file:

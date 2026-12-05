@@ -1,6 +1,10 @@
 import csv
+from html.parser import HTMLParser
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -124,3 +128,118 @@ def test_catalog_page_exposes_accessible_filters_and_sorting() -> None:
     assert 'data-sort="vmax"' in page
     assert 'data-sort="Phi (Jy)"' in page
     assert 'fetch("radio_catalog.json")' in page
+
+
+def test_catalog_filter_boundaries_and_coordinate_sorting() -> None:
+    runtime = (
+        Path('/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc')
+        if sys.platform == 'darwin' else Path(shutil.which('node') or '')
+    )
+    if not runtime.is_file():
+        pytest.skip('A JavaScript runtime is required')
+
+    class ScriptCollector(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.inside_script = False
+            self.parts = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == 'script':
+                self.inside_script = True
+
+        def handle_endtag(self, tag):
+            if tag == 'script':
+                self.inside_script = False
+
+        def handle_data(self, data):
+            if self.inside_script:
+                self.parts.append(data)
+
+    page_path = Path(__file__).parent / 'docs' / 'index.html'
+    print(f'Reading from {page_path}...')
+    parser = ScriptCollector()
+    parser.feed(page_path.read_text(encoding='utf-8'))
+    assert len(parser.parts) == 1
+    harness = '''
+function makeElement(value = "") {
+    return {value, children: [], textContent: "", attributes: {}, validity: {badInput: false},
+                    setAttribute(name, value) { this.attributes[name] = value; }, addEventListener() {},
+          replaceChildren() { this.children = []; }, append(child) { this.children.push(child); }};
+}
+const elements = {"#search": makeElement(), "#frequency-min": makeElement("0.1"),
+                  "#frequency-max": makeElement("10"), "#catalog-rows": makeElement(),
+                  "#status": makeElement(), "table": {}};
+const document = {querySelector: selector => elements[selector], querySelectorAll: () => [],
+                  createElement: () => makeElement()};
+const fetch = () => new Promise(() => {});
+'''
+    checks = '''
+records = [
+    {Name: "Alpha", "RA (J2000)": "03:00:00", "DEC (J2000)": "+05:00:00", vmax: "2", "Phi (Jy)": "1"},
+    {Name: "Beta", "RA (J2000)": "20:00:00", "DEC (J2000)": "-31:00:00", vmax: "8", "Phi (Jy)": "1"},
+    {Name: "Gamma", "RA (J2000)": "00:00:00", "DEC (J2000)": "-70:00:00", vmax: "12", "Phi (Jy)": "1"},
+    {Name: "Delta", "RA (J2000)": "12:00:00", "DEC (J2000)": "-00:30:00", vmax: "0.05", "Phi (Jy)": "1"}
+];
+function expectCount(expected) {
+  renderCatalog();
+  if (elements["#catalog-rows"].children.length !== expected) throw new Error("Unexpected row count");
+}
+expectCount(2);
+elements["#frequency-min"].value = "-1";
+expectCount(0);
+if (elements["#status"].textContent !== "Enter nonnegative finite frequency bounds.") throw new Error("Missing invalid bound message");
+if (elements["#frequency-min"].attributes["aria-invalid"] !== "true") throw new Error("Minimum not marked invalid");
+elements["#frequency-min"].value = "8";
+elements["#frequency-max"].value = "1";
+expectCount(0);
+if (elements["#status"].textContent !== "Minimum frequency cannot exceed maximum frequency.") throw new Error("Missing reversed bound message");
+if (elements["#frequency-min"].attributes["aria-invalid"] !== "true" || elements["#frequency-max"].attributes["aria-invalid"] !== "true") throw new Error("Reversed bounds not marked invalid");
+elements["#frequency-min"].value = "0.1";
+elements["#frequency-max"].value = "10";
+elements["#frequency-max"].validity.badInput = true;
+expectCount(0);
+if (elements["#frequency-max"].attributes["aria-invalid"] !== "true") throw new Error("Bad numeric input not marked invalid");
+elements["#frequency-max"].validity.badInput = false;
+expectCount(2);
+if (elements["#frequency-min"].attributes["aria-invalid"] !== "false" || elements["#frequency-max"].attributes["aria-invalid"] !== "false") throw new Error("Valid bounds still marked invalid");
+elements["#frequency-max"].value = "-1";
+expectCount(0);
+if (elements["#frequency-max"].attributes["aria-invalid"] !== "true" || elements["#frequency-min"].attributes["aria-invalid"] !== "false") throw new Error("Maximum validity is wrong");
+elements["#frequency-max"].value = "Infinity";
+expectCount(0);
+if (elements["#status"].textContent !== "Enter nonnegative finite frequency bounds.") throw new Error("Nonfinite bound accepted");
+elements["#frequency-max"].value = "10";
+elements["#frequency-min"].value = "";
+elements["#search"].value = "beta";
+expectCount(1);
+elements["#search"].value = "";
+elements["#frequency-min"].value = "0.1";
+elements["#frequency-max"].value = "";
+expectCount(3);
+elements["#frequency-min"].value = "";
+expectCount(4);
+elements["#frequency-min"].value = "8";
+expectCount(2);
+elements["#search"].value = "beta";
+expectCount(1);
+elements["#search"].value = "";
+elements["#frequency-min"].value = "";
+sortColumn = "DEC (J2000)";
+sortDirection = 1;
+renderCatalog();
+let coordinates = elements["#catalog-rows"].children.map(row => row.children[2].textContent);
+if (coordinates.join(",") !== "-70:00:00,-31:00:00,-00:30:00,+05:00:00") throw new Error("Wrong ascending declination order");
+sortDirection = -1;
+renderCatalog();
+coordinates = elements["#catalog-rows"].children.map(row => row.children[2].textContent);
+if (coordinates.join(",") !== "+05:00:00,-00:30:00,-31:00:00,-70:00:00") throw new Error("Wrong descending declination order");
+sortColumn = "RA (J2000)";
+sortDirection = 1;
+renderCatalog();
+coordinates = elements["#catalog-rows"].children.map(row => row.children[1].textContent);
+if (coordinates.join(",") !== "00:00:00,03:00:00,12:00:00,20:00:00") throw new Error("Wrong right ascension order");
+'''
+    result = subprocess.run([str(runtime), '-e', harness + parser.parts[0] + checks],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

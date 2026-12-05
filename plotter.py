@@ -7,6 +7,7 @@ try:
 except ImportError:
     adjust_text = None
 from radio_module import *
+from radio_module import build_radio_sensitivity_tables, load_lofar_sensitivities, load_nenufar_sensitivities
 from rotation_script import *
 from copy import deepcopy
 try:
@@ -18,7 +19,8 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.lines import Line2D
 import matplotlib.ticker as ticker
 import json
-from tdpy.plotting import apply_plot_theme, configure_plot_style, plot_background_colors, plot_style
+from tdpy.plotting import apply_plot_theme, configure_plot_style, plot_background_colors, plot_style, themed_plot, visual_theme_path
+from tdpy.numerics import has_masked_or_complex_values
 from repository_paths import get_repository_path
 from tdpy.verbosity import print
 from coordinate_formatting import convert_numeric_column
@@ -27,16 +29,7 @@ DATA_DIR = get_repository_path()
 
 # LOFAR:
 sensitivities_path = DATA_DIR / "sensitivities.csv"
-print(f"Reading from {sensitivities_path}...")
-lofar = pd.read_csv(
-    sensitivities_path)  # Obtained from van Haarlem et al. (2017), 8h integration time, 4.66MHz effective bandwidth
-lofar.columns = lofar.iloc[0]
-lofar = lofar[1:]
-lofar = lofar.drop([1, 2, 3, 11, 12, 13])
-lofar = lofar.reset_index(drop=True)
-lofar = lofar.apply(convert_numeric_column)
-lofar["NL Core"] = lofar["NL Core"].multiply(10 ** (-3)) * 5  # 5 sigma sensitivity in Jy
-lofar["Full EU"] = lofar["Full EU"].multiply(10 ** (-3)) * 5  # 5 sigma sensitivity in Jy
+lofar = load_lofar_sensitivities(sensitivities_path)  # van Haarlem et al. (2017), 8h integration, 4.66MHz bandwidth
 
 L_NL = lofar["NL Core"]
 L_EU = lofar["Full EU"]
@@ -49,40 +42,14 @@ Freq_2 = Freq[4:]
 
 # ----------------------------
 # NenuFAR
-NenuNoise = np.array([130.0, 9.0])  # MJy (10 MHz, 1h, website)
-NenuFreq = np.array([15.0, 85.0])  # MHz (website)
-NenuNoise *= np.sqrt(1 / 8) * 10 ** (-3) * 5  # 5 sigma sensitivity in Jy
 nenu_path = DATA_DIR / "nenufar.npz"
-print(f"Reading from {nenu_path}...")
-nenu_data = np.load(nenu_path)
-NenuFreq = nenu_data["nenu_freqs"]
-NenuNoise = nenu_data["nenu_noise"] * 5
+nenu_data, NenuFreq, NenuNoise = load_nenufar_sensitivities(nenu_path)
 
 # ----------------------------
 
 
-# uGMRT:
-d = {"Bands": ["Band 1", "Band 2", "Band 3", "Band 4"],
-     "Frequencies": [[120, 250], [250, 500], [550, 850], [1050, 1450]],  # MHz
-     "RMS Noise": [np.array([190, 190]), np.array([50, 50]), np.array([40, 40]), np.array([45, 45])]
-     # microJy, 10min integration time, 100MHz Bandwidth
-     }
-
-uGMRT = pd.DataFrame(data=d)
-integration_time = 8 * 60  # minutes
-bandwidth = 100  # MHZ
-uGMRT["RMS Noise"] = uGMRT["RMS Noise"] * (np.sqrt((100 * 10) / (bandwidth * integration_time))) * 10 ** (
-    -6) * 5  # 5 sigma sensitivity in Jy
-
-# ----------------------------
-# MWA
-d_mwa = {"Frequencies": [[72.30, 103.04], [103.04, 133.76], [138.88, 169.60], [169.60, 200.32], [200.32, 231.04]],
-         "RMS Noise": [np.array([24, 24]), np.array([14, 14]), np.array([7, 7]), np.array([5, 5]),
-                       np.array([5, 5])]}  # mJy, 2min integration time, 40kHz bandwidth
-
-MWA = pd.DataFrame(data=d_mwa)
-integration_time = 8 * 60  # minutes
-MWA["RMS Noise"] *= np.sqrt((2 / integration_time)) * 10 ** (-3) * 5
+# uGMRT and MWA
+d, uGMRT, integration_time, bandwidth, d_mwa, MWA = build_radio_sensitivity_tables()
 
 IsBurst = 1
 
@@ -116,6 +83,7 @@ def minor_tick_format(x, pos):
         return f"{x:g}"  # Format in plain numbers
     return ""
 
+@themed_plot
 @plot_style()
 def outcome_dist_hists(intensities, which, magnetic_fields, save=False, typeplotback=None, return_figure=False):
     if typeplotback is not None:
@@ -144,22 +112,24 @@ def outcome_dist_hists(intensities, which, magnetic_fields, save=False, typeplot
 
     ax1.hist(intensities, bins=TheBins1, edgecolor=foreground, color="xkcd:sea")
     if IsBurst:
-        ax1.set_xlabel("Flux Density of Burst Emission (Jy)")
+        ax1.set_xlabel("Flux Density of Burst Emission [Jy]")
         # ax1.set_title("Histogram of Burst Emission Intensities")
     else:
-        ax1.set_xlabel("Flux Density of Quiescent Emission (Jy)")
+        ax1.set_xlabel("Flux Density of Quiescent Emission [Jy]")
         # ax1.set_title("Histogram of Quiescent Emission Intensities")
 
     ax1.set_xscale("log")
     ax1.set_yscale("log")
 
     bin2_lower = math.floor(math.log10(min(magnetic_fields)))
-    bin2_higher = math.floor(math.log10(max(magnetic_fields)))
+    bin2_higher = max(bin2_lower + 1, math.ceil(math.log10(max(magnetic_fields))))
     n = (bin2_higher - bin2_lower) * 2 + 1
     TheBins2 = np.logspace(bin2_lower, bin2_higher, n)
+    TheBins2[0] = min(TheBins2[0], min(magnetic_fields))
+    TheBins2[-1] = max(TheBins2[-1], max(magnetic_fields))
 
     ax2.hist(magnetic_fields, bins=TheBins2, edgecolor=foreground, color="xkcd:sea")
-    ax2.set_xlabel("Magnetic Field Strength at the Surface (Gauss)")
+    ax2.set_xlabel("Magnetic Field Strength at the Surface [G]")
     # ax2.set_title("Histogram of the Magnetic Field Strengths")
 
     ax2.set_xscale("log")
@@ -169,7 +139,7 @@ def outcome_dist_hists(intensities, which, magnetic_fields, save=False, typeplot
     apply_plot_theme(fig1)
 
     if save:
-        output_path = Path("hist.pdf")
+        output_path = visual_theme_path(Path("hist.pdf"))
         print(f"Writing to {output_path}...")
         plt.savefig(output_path, facecolor=fig1.get_facecolor())
 
@@ -183,17 +153,20 @@ def is_within_limits(x, y, xlim, ylim):
 
 
 # The following function is a truly badly-written one. I have stopped caring for its readability at this point. Sorry about this. At least it gets the job done.
+@themed_plot
 @plot_style()
 def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False, fix_lim=False, strict=False, others=0, typeplotback=None, return_figure=False):
     if typeplotback is not None:
         configure_plot_style(typeplotback)
     foreground = plot_background_colors()[1]
-    df = df1.copy()
+    df = df1.copy().reset_index(drop=True)
 
     plt.rcParams['figure.figsize'] = [10, 5]
     plt.rcParams['font.size'] = 12
 
-    y_mag_err, y_kin_err, y_both_err, y_strict_err = y_err[0], y_err[1], y_err[2], y_err[2]
+    y_mag_err, y_kin_err, y_both_err, y_strict_err = (
+        deepcopy(y_err[0]), deepcopy(y_err[1]), deepcopy(y_err[2]), deepcopy(y_err[2])
+    )
 
     df["labels"] = df.apply(lambda row: str(row['l_mag']) + row['l_kin'] + row["l_both"], axis=1)
 
@@ -231,17 +204,17 @@ def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False,
     fig0, ax0 = plt.subplots()
 
     if which == "mag":
-        y_err = [y_mag_minerr, y_mag_maxerr]
+        y_err = y_mag_err
         x_err_new = x_mag_err
         df["y"] = df["y_mag"]
 
     elif which == "kin":
-        y_err = [y_kin_minerr, y_kin_maxerr]
+        y_err = y_kin_err
         x_err_new = x_kin_err
         df["y"] = df["y_kin"]
 
     else:
-        y_err = [y_both_minerr, y_both_maxerr]
+        y_err = y_both_err
         x_err_new = x_both_err
         df["y"] = df["y_both"]
 
@@ -496,6 +469,7 @@ def scatter_plot(df1, which, y_err, x_err, det, avg_err, zoom=False, save=False,
             output_path = DATA_DIR / "zoom_inside.pdf"
         elif fix_lim and not strict:
             output_path = DATA_DIR / "zoom_fixed.pdf"
+        output_path = visual_theme_path(output_path)
         print(f"Writing to {output_path}...")
         plt.savefig(output_path, facecolor=fig0.get_facecolor())
 
@@ -530,7 +504,7 @@ def scatter_plot_bokeh(df1, which, y_err, x_err):
     error_index = {"mag": 0, "kin": 1, "both": 2}[which]
     if (len(y_err) != 3 or len(y_err[error_index]) != 2 or len(x_err) != 2):
         raise ValueError("Plot uncertainties need matching lower and upper vectors")
-    if any(np.ma.is_masked(value) or np.iscomplexobj(value)
+    if any(has_masked_or_complex_values(value)
            for value in list(y_err[error_index]) + list(x_err)):
         raise ValueError("Plot uncertainties must be complete real vectors")
     y_errors = [np.asarray(value, dtype=float) for value in y_err[error_index]]

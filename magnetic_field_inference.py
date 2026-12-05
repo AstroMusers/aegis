@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+from tdpy.statistics import percentile_triplet
 
 from radio_module import max_freq
 
@@ -21,7 +22,7 @@ class MagneticFieldPosterior:
     def field_interval_gauss(self) -> tuple[float, float, float]:
         """Return median and central 68% interval [G]."""
 
-        quantiles = np.percentile(self.chain_gauss, [16.0, 50.0, 84.0])
+        quantiles = percentile_triplet(self.chain_gauss)
         return tuple(float(value) for value in quantiles)
 
 

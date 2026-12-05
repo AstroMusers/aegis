@@ -13,15 +13,18 @@ try:
 except ImportError:
     adjust_text = None
 from radio_module import *
+from radio_module import build_radio_sensitivity_tables, catalog_planet_mass, catalog_uncertainty, light_years_to_meters, load_lofar_sensitivities, load_nenufar_sensitivities, magnetopause_to_meters, parsecs_to_light_years
 from rotation_script import *
 from coordinate_formatting import convert_numeric_column, format_coords, two_format, three_format
 from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
 from matplotlib.lines import Line2D
+from tdpy.numerics import arithmetic_midpoint, mean_log10_interval_error
+from tdpy.statistics import percentile_triplet, sample_positive_normal
 from tdpy.verbosity import print, tqdm
 from astropy.coordinates import SkyCoord
 import astropy.units as u
-from repository_paths import get_repository_path
+from repository_paths import get_repository_path, wind_prediction_path
 
 DATA_DIR = get_repository_path()
 plt.rcParams['figure.figsize'] = [10, 5]
@@ -34,16 +37,7 @@ if sample_count < 1:
 
 # LOFAR:
 sensitivities_path = DATA_DIR / "sensitivities.csv"
-print(f"Reading from {sensitivities_path}...")
-lofar = pd.read_csv(
-    sensitivities_path)  # Obtained from van Haarlem et al. (2017), 8h integration time, 4.66MHz effective bandwidth
-lofar.columns = lofar.iloc[0]
-lofar = lofar[1:]
-lofar = lofar.drop([1, 2, 3, 11, 12, 13])
-lofar = lofar.reset_index(drop=True)
-lofar = lofar.apply(convert_numeric_column)
-lofar["NL Core"] = lofar["NL Core"].multiply(10 ** (-3)) * 5  # 5 sigma sensitivity in Jy
-lofar["Full EU"] = lofar["Full EU"].multiply(10 ** (-3)) * 5  # 5 sigma sensitivity in Jy
+lofar = load_lofar_sensitivities(sensitivities_path)  # van Haarlem et al. (2017), 8h integration, 4.66MHz bandwidth
 
 L_NL = lofar["NL Core"]
 L_EU = lofar["Full EU"]
@@ -56,45 +50,18 @@ Freq_2 = Freq[4:]
 
 # ----------------------------
 # NenuFAR
-NenuNoise = np.array([130.0, 9.0])  # MJy (10 MHz, 1h, website)
-NenuFreq = np.array([15.0, 85.0])  # MHz (website)
-NenuNoise *= np.sqrt(1 / 8) * 10 ** (-3) * 5  # 5 sigma sensitivity in Jy
 nenu_path = DATA_DIR / "nenufar.npz"
-print(f"Reading from {nenu_path}...")
-nenu_data = np.load(nenu_path)
-NenuFreq = nenu_data["nenu_freqs"]
-NenuNoise = nenu_data["nenu_noise"] * 5
+nenu_data, NenuFreq, NenuNoise = load_nenufar_sensitivities(nenu_path)
 
 # ----------------------------
-# uGMRT:
-d = {"Bands": ["Band 1", "Band 2", "Band 3", "Band 4"],
-     "Frequencies": [[120, 250], [250, 500], [550, 850], [1050, 1450]],  # MHz
-     "RMS Noise": [np.array([190, 190]), np.array([50, 50]), np.array([40, 40]), np.array([45, 45])]
-     # microJy, 10min integration time, 100MHz Bandwidth
-     }
-
-uGMRT = pd.DataFrame(data=d)
-integration_time = 8 * 60  # minutes
-bandwidth = 100  # MHZ
-uGMRT["RMS Noise"] = uGMRT["RMS Noise"] * (np.sqrt((100 * 10) / (bandwidth * integration_time))) * 10 ** (
-    -6) * 5  # 5 sigma sensitivity in Jy
-
-# ----------------------------
-# MWA
-
-d_mwa = {"Frequencies": [[72.30, 103.04], [103.04, 133.76], [138.88, 169.60], [169.60, 200.32], [200.32, 231.04]],
-         "RMS Noise": [np.array([24, 24]), np.array([14, 14]), np.array([7, 7]), np.array([5, 5]),
-                       np.array([5, 5])]}  # mJy, 2min integration time, 40kHz bandwidth
-
-MWA = pd.DataFrame(data=d_mwa)
-integration_time = 8 * 60  # minutes
-MWA["RMS Noise"] *= np.sqrt((2 / integration_time)) * 10 ** (-3) * 5
+# uGMRT and MWA
+d, uGMRT, integration_time, bandwidth, d_mwa, MWA = build_radio_sensitivity_tables()
 
 # Retrieve Data
 filename = str(DATA_DIR / "NASA3004.csv")
 print(f"Reading from {filename}...")
 df = pd.read_csv(filename, comment="#")
-windfile = str(DATA_DIR / f"stellar_wind_predictions_{Path(filename).stem[4:]}.tsv")
+windfile = str(wind_prediction_path(filename, directory=DATA_DIR))
 
 measurement_columns = ["pl_orbper", "pl_orbsmax", "pl_radj", "pl_bmassj", "pl_dens", "st_mass", "st_age", "st_rad"]
 required_columns = ["pl_name", "pl_bmassprov", "sy_dist"] + measurement_columns
@@ -225,53 +192,33 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
     name = row["pl_name"]
 
     T_i = row["pl_orbper"]
-    T_s = (row["pl_orbpererr1"] - row["pl_orbpererr2"]) / 2
-    if np.isnan(T_s):
-        T_s = T_i / 5
+    T_s = catalog_uncertainty(T_i, row["pl_orbpererr1"], row["pl_orbpererr2"])
 
     a_i = row["pl_orbsmax"]
-    a_s = (row["pl_orbsmaxerr1"] - row["pl_orbsmaxerr2"]) / 2
-    if np.isnan(a_s):
-        a_s = a_i / 5
+    a_s = catalog_uncertainty(a_i, row["pl_orbsmaxerr1"], row["pl_orbsmaxerr2"])
 
     R_i = row["pl_radj"]
-    R_s = (row["pl_radjerr1"] - row["pl_radjerr2"]) / 2
-    if np.isnan(R_s):
-        R_s = R_i / 5
+    R_s = catalog_uncertainty(R_i, row["pl_radjerr1"], row["pl_radjerr2"])
 
-    if row["pl_bmassprov"] == "Mass" or row["pl_bmassprov"] == "Msin(i)/sin(i)":
-        M_i = row["pl_bmassj"]
-    else:
-        M_i = row["pl_bmassj"] * 1.15  # Expected Value of the mass based on projected mass
-    M_ss = (row["pl_bmassjerr1"] - row["pl_bmassjerr2"]) / 2
-    if np.isnan(M_ss):
-        M_ss = M_i / 5
+    M_i = catalog_planet_mass(row["pl_bmassj"], row["pl_bmassprov"])
+    M_ss = catalog_uncertainty(M_i, row["pl_bmassjerr1"], row["pl_bmassjerr2"])
 
     p_i = row["pl_dens"]
-    p_s = (row["pl_denserr1"] - row["pl_denserr2"]) / 2
-    if np.isnan(p_s):
-        p_s = p_i / 5
+    p_s = catalog_uncertainty(p_i, row["pl_denserr1"], row["pl_denserr2"])
 
     M_s_i = row["st_mass"]
-    M_s_s = (row["st_masserr1"] - row["st_masserr2"]) / 2
-    if np.isnan(M_s_s):
-        M_s_s = M_s_i / 5
+    M_s_s = catalog_uncertainty(M_s_i, row["st_masserr1"], row["st_masserr2"])
 
     t_i = row["st_age"]
-    t_s = (row["st_ageerr1"] - row["st_ageerr2"]) / 2
-    if np.isnan(t_s):
-        t_s = t_i / 5
+    t_s = catalog_uncertainty(t_i, row["st_ageerr1"], row["st_ageerr2"])
 
     Rs_i = row["st_rad"]
-    Rs_s = (row["st_raderr1"] - row["st_raderr2"]) / 2
-    if np.isnan(Rs_s):
-        Rs_s = Rs_i / 5
+    Rs_s = catalog_uncertainty(Rs_i, row["st_raderr1"], row["st_raderr2"])
 
     T_wind = wind_temperatures[i]
     v_wind = wind_speeds[i]
 
-    d = row["sy_dist"]
-    d *= 3.261561
+    d = parsecs_to_light_years(row["sy_dist"])
 
     freqs = []
     intens_mag = []
@@ -282,44 +229,21 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
     high_var = ["AU Mic c", "V1298 Tau d", "V1298 Tau b", "V1298 Tau e", "V1298 Tau c"]
 
     for k in range(sample_count):  # The loop for Monte Carlo iterations
-        T = rng.normal(T_i, T_s)
-        while T <= 0:
-            T = rng.normal(T_i, T_s)
-
-        a = rng.normal(a_i, a_s)
-        while a <= 0:
-            a = rng.normal(a_i, a_s)
-
-        R = rng.normal(R_i, R_s)
-        while R <= 0:
-            R = rng.normal(R_i, R_s)
-
-        M = rng.normal(M_i, M_ss)
-        while M <= 0:
-            M = rng.normal(M_i, M_ss)
-
-        p = rng.normal(p_i, p_s)
-        while p <= 0:
-            p = rng.normal(p_i, p_s)
-
-        M_s = rng.normal(M_s_i, M_s_s)
-        while M_s <= 0:
-            M_s = rng.normal(M_s_i, M_s_s)
-
-        t = rng.normal(t_i, t_s)
-        while t <= 0:
-            t = rng.normal(t_i, t_s)
-
-        Rs = rng.normal(Rs_i, Rs_s)
-        while Rs <= 0:
-            Rs = rng.normal(Rs_i, Rs_s)
+        T = sample_positive_normal(rng, T_i, T_s)
+        a = sample_positive_normal(rng, a_i, a_s)
+        R = sample_positive_normal(rng, R_i, R_s)
+        M = sample_positive_normal(rng, M_i, M_ss)
+        p = sample_positive_normal(rng, p_i, p_s)
+        M_s = sample_positive_normal(rng, M_s_i, M_s_s)
+        t = sample_positive_normal(rng, t_i, t_s)
+        Rs = sample_positive_normal(rng, Rs_i, Rs_s)
 
         b0_exponent = rng.normal(-0.655, 0.045)  # Vidotto 2014
 
         flux_exponent = rng.normal(-1.74, 0.34)  # Ayres 1997 in Lynch 2018
         loss_exponent = rng.normal(0.79, 0.17)  # Alvarado-Gomez 2016 in Lynch 2018
 
-        L = moment_sampler()
+        L = moment_sampler(rng=rng)
 
         highS_Mdot = t ** (-1.23) * 10 ** 3
         lowS_Mdot = t ** (-0.9) * 10 ** 3
@@ -337,7 +261,7 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
         if B == 0:
             continue
 
-        D = d * 9.46 * 10 ** 15  # conversion to meters
+        D = light_years_to_meters(d)
 
         B_perp = imf_perp_complete(M_s, a, Rs, t, v_wind, b0_exponent)
         v_k = keplerian(M_s, a)
@@ -346,7 +270,7 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
         n = number_density(Mdot, veff, a)
         R_m = Rm(B, R, n, T_wind, v_wind, B_star)
 
-        n_p = 8.98 * np.sqrt(n) * 10 ** (-3)
+        n_p = plasma_frequency_mhz(n)
 
         nu = max_freq(B)
         assert nu > 0, f"Maximum emission frequency must be positive, instead got {nu=}."
@@ -354,10 +278,7 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
         nu /= 10 ** 6
         n_p /= 10 ** 6
 
-        flag = True
-
         if freq_condition(nu, n) or name in high_var:
-            flag = False
             freqs.append(nu)
             n_ps.append(n_p)
             nu *= 10 ** 6
@@ -365,8 +286,8 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
             I = complete(B, a, M_s, Mdot, D)
             assert I > 0, f"Radio brightness must be positive, instead got {I=}."
 
-            P_in_mag = P_input_mag(B_perp, veff * 10 ** 3, R_m * 7 * 10 ** 8, n)
-            P_in_kin = P_input_kin(B_perp, veff * 10 ** 3, R_m * 7 * 10 ** 8, n)
+            P_in_mag = P_input_mag(B_perp, veff * 10 ** 3, magnetopause_to_meters(R_m), n)
+            P_in_kin = P_input_kin(B_perp, veff * 10 ** 3, magnetopause_to_meters(R_m), n)
             P_rad_mag = radio_power(P_in_mag, 0, nu, D)
             P_rad_kin = radio_power(0, P_in_kin, nu, D)
             P_rad_both = radio_power(P_in_mag, P_in_kin, nu, D, both=True)
@@ -382,35 +303,34 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
             intens_kin.append(P_rad_kin)
             intens_both.append(P_rad_both)
 
-    if flag:
+    if not freqs:
         continue
 
     freqs = np.array(freqs)
     n_p = np.percentile(n_ps, 50)
-    nu = np.percentile(freqs, 50)
-    I_mag = np.percentile(intens_mag, 50)
-    I_kin = np.percentile(intens_kin, 50)
-    I_both = np.percentile(intens_both, 50)
+    freq_p16, nu, freq_p84 = percentile_triplet(freqs, separate=True)
+    mag_p16, I_mag, mag_p84 = percentile_triplet(intens_mag, separate=True)
+    kin_p16, I_kin, kin_p84 = percentile_triplet(intens_kin, separate=True)
+    both_p16, I_both, both_p84 = percentile_triplet(intens_both, separate=True)
 
-    y_mag_maxerr.append(np.percentile(intens_mag, 84) - I_mag)
-    y_mag_minerr.append(I_mag - np.percentile(intens_mag, 16))
-    y_kin_maxerr.append(np.percentile(intens_kin, 84) - I_kin)
-    y_kin_minerr.append(I_kin - np.percentile(intens_kin, 16))
-    y_both_maxerr.append(np.percentile(intens_both, 84) - I_both)
-    y_both_minerr.append(I_both - np.percentile(intens_both, 16))
+    y_mag_maxerr.append(mag_p84 - I_mag)
+    y_mag_minerr.append(I_mag - mag_p16)
+    y_kin_maxerr.append(kin_p84 - I_kin)
+    y_kin_minerr.append(I_kin - kin_p16)
+    y_both_maxerr.append(both_p84 - I_both)
+    y_both_minerr.append(I_both - both_p16)
 
-    x_maxerr.append(np.percentile(freqs, 84) - nu)
-    x_minerr.append(nu - np.percentile(freqs, 16))
+    x_maxerr.append(freq_p84 - nu)
+    x_minerr.append(nu - freq_p16)
 
-    x_low.append((np.percentile(freqs, 16)) / nu)
-    x_up.append((np.percentile(freqs, 84)) / nu)
+    x_low.append(freq_p16 / nu)
+    x_up.append(freq_p84 / nu)
 
-    y_low.append((np.percentile(intens_both, 16)) / I_both)
-    y_up.append((np.percentile(intens_both, 84)) / I_both)
+    y_low.append(both_p16 / I_both)
+    y_up.append(both_p84 / I_both)
 
-    x_err_avg = (-np.log10((np.percentile(freqs, 16)) / nu) + np.log10((np.percentile(freqs, 84)) / nu)) / 2
-    y_err_avg = (-np.log10((np.percentile(intens_both, 16)) / I_both) + np.log10(
-        (np.percentile(intens_both, 84)) / I_both)) / 2
+    x_err_avg = mean_log10_interval_error(freq_p16, nu, freq_p84)
+    y_err_avg = mean_log10_interval_error(both_p16, I_both, both_p84)
 
     obs_mag = ""
     obs_kin = ""
@@ -445,18 +365,19 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
             frac = len(x) / len(freqs)
 
             if frac > frac_lim:
+                lofar_sensitivity = arithmetic_midpoint(L_EU_1[m], L_EU_1[m + 1], divide=True)  # [Jy]
                 # if I_mag >= (L_EU_1[m + 1] - L_EU_1[m]) / (Freq_1[m + 1] - Freq_1[m]) * (nu - Freq_1[m]) + L_EU_1[m]:
-                if I_mag >= (L_EU_1[m] + L_EU_1[m + 1]) / 2:
+                if I_mag >= lofar_sensitivity:
                     obs_mag = str(EXO.name)
                     # print(obs_mag, m, I_mag)
                     observable_mag = True
                 # if I_kin >= (L_EU_1[m + 1] - L_EU_1[m]) / (Freq_1[m + 1] - Freq_1[m]) * (nu - Freq_1[m]) + L_EU_1[m]:
-                if I_kin >= (L_EU_1[m] + L_EU_1[m + 1]) / 2:
+                if I_kin >= lofar_sensitivity:
                     obs_kin = str(EXO.name)
                     # print(obs_kin, m, I_kin)
                     observable_kin = True
                 # if I_both >= (L_EU_1[m + 1] - L_EU_1[m]) / (Freq_1[m + 1] - Freq_1[m]) * (nu - Freq_1[m]) + L_EU_1[m]:
-                if I_both >= (L_EU_1[m] + L_EU_1[m + 1]) / 2:
+                if I_both >= lofar_sensitivity:
                     obs_both = str(EXO.name)
                     # print(obs_both, m, I_both)
                     observable_both = True
@@ -474,20 +395,21 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
             frac = len(x) / len(freqs)
 
             if frac > frac_lim:
+                lofar_sensitivity = arithmetic_midpoint(L_EU_2[m], L_EU_2[m + 1], divide=True)  # [Jy]
                 # if I_mag >= (L_EU_2[m + 1] - L_EU_2[m]) / (Freq_2[m + 1] - Freq_2[m]) * (nu - Freq_2[m]) + L_EU_2[m]:
-                if I_mag >= (L_EU_2[m] + L_EU_2[m + 1]) / 2:
+                if I_mag >= lofar_sensitivity:
                     obs_mag = str(EXO.name)
                     # print(obs_mag)
                     observable_mag = True
 
                 # if I_kin >= (L_EU_2[m + 1] - L_EU_2[m]) / (Freq_2[m + 1] - Freq_2[m]) * (nu - Freq_2[m]) + L_EU_2[m]:
-                if I_kin >= (L_EU_2[m] + L_EU_2[m + 1]) / 2:
+                if I_kin >= lofar_sensitivity:
                     obs_kin = str(EXO.name)
                     # print(obs_kin)
                     observable_kin = True
                 # if I_both >= (L_EU_2[m + 1] - L_EU_2[m]) / (Freq_2[m + 1] - Freq_2[m]) * (nu - Freq_2[m]) + L_EU_2[m]:
 
-                if I_both >= (L_EU_2[m] + L_EU_2[m + 1]) / 2:
+                if I_both >= lofar_sensitivity:
                     obs_both = str(EXO.name)
                     # print(obs_both)
                     observable_both = True
@@ -506,20 +428,19 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
         for i in range(len(NenuFreq) - 1):
 
             if NenuFreq[i] <= nu <= NenuFreq[i + 1]:
-                if I_mag >= NenuNoise[i] + (NenuNoise[i + 1] - NenuNoise[i]) / (NenuFreq[i + 1] - NenuFreq[i]) * (
-                        nu - NenuFreq[i]):
+                nenu_sensitivity = NenuNoise[i] + (NenuNoise[i + 1] - NenuNoise[i]) / (NenuFreq[i + 1] - NenuFreq[i]) * (
+                    nu - NenuFreq[i])  # [Jy]
+                if I_mag >= nenu_sensitivity:
                     obs_mag = str(EXO.name)
                     # print(obs_mag)
                     observable_mag = True
 
-                if I_kin >= NenuNoise[i] + (NenuNoise[i + 1] - NenuNoise[i]) / (NenuFreq[i + 1] - NenuFreq[i]) * (
-                        nu - NenuFreq[i]):
+                if I_kin >= nenu_sensitivity:
                     obs_kin = str(EXO.name)
                     # print(obs_kin)
                     observable_kin = True
 
-                if I_both >= NenuNoise[i] + (NenuNoise[i + 1] - NenuNoise[i]) / (NenuFreq[i + 1] - NenuFreq[i]) * (
-                        nu - NenuFreq[i]):
+                if I_both >= nenu_sensitivity:
                     obs_both = str(EXO.name)
                     # print(obs_both)
                     observable_both = True
@@ -617,9 +538,9 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(4, 6.4))
         ax1.hist(np.log10(intens_both), edgecolor="black")
         ax1.axvline(np.log10(I_both), linestyle="--", color="crimson", label="Median")
-        ax1.axvline(np.log10(np.percentile(intens_both, 16)), color="xkcd:deep green", linestyle="--",
+        ax1.axvline(np.log10(both_p16), color="xkcd:deep green", linestyle="--",
                     label="16th & 84th\npercentiles")
-        ax1.axvline(np.log10(np.percentile(intens_both, 84)), color="xkcd:deep green", linestyle="--")
+        ax1.axvline(np.log10(both_p84), color="xkcd:deep green", linestyle="--")
         # ax1.set_title(f"{EXO.name}")
         ax1.set_xlabel("log$_{10}$(Flux Density [Jy])")
         ax1.set_ylabel("Bin Count")
@@ -630,8 +551,8 @@ for i, j in tqdm(df.iterrows(), total=len(df)):  # The loop that reads exoplanet
         ax2.axvline(np.log10(nu), linestyle="--", color="firebrick")
         if min(freqs) < 1:
             ax2.axvline(1, linestyle="--", label="Ionosphere\ncutoff")
-        ax2.axvline(np.log10(np.percentile(freqs, 16)), color="xkcd:deep green", linestyle="--")
-        ax2.axvline(np.log10(np.percentile(freqs, 84)), color="xkcd:deep green", linestyle="--")
+        ax2.axvline(np.log10(freq_p16), color="xkcd:deep green", linestyle="--")
+        ax2.axvline(np.log10(freq_p84), color="xkcd:deep green", linestyle="--")
         # ax2.set_title(f"{EXO.name}")
         ax2.set_xlabel("log$_{10}$(Frequency [MHz])")
         ax2.set_ylabel("Bin Count")
@@ -685,7 +606,7 @@ average_errors = [x_low_avg, x_up_avg, y_low_avg, y_up_avg]
 all_path = DATA_DIR / "all.npz"
 print(f"Writing to {all_path}...")
 np.savez(all_path, y_mag_minerr=y_mag_minerr, y_mag_maxerr=y_mag_maxerr,
-         y_kin_maxerr=y_mag_maxerr, y_kin_minerr=y_mag_minerr, y_both_minerr=y_both_minerr,
+         y_kin_maxerr=y_kin_maxerr, y_kin_minerr=y_kin_minerr, y_both_minerr=y_both_minerr,
          y_both_maxerr=y_both_maxerr, x_minerr=x_minerr, x_maxerr=x_maxerr, average_errors=np.array(average_errors),
          detectables_both=np.array(detectables_both), intensities=np.array(intensities),
          magnetic_fields=np.array(magnetic_fields), real_outliers=np.array(list(real_outliers)))

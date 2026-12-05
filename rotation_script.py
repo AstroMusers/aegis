@@ -5,6 +5,8 @@ from scipy.stats import gaussian_kde
 from numba import njit
 from numba import jit
 from repository_paths import get_repository_path
+from tdpy.astro import seconds_per_day
+from tdpy.dynamics import angular_frequency_from_period
 from tdpy.verbosity import print
 
 DATA_DIR = get_repository_path()
@@ -28,7 +30,7 @@ def time_string_to_days(time_str):
     total_seconds = (hours * 3600) + (minutes * 60) + seconds
 
     # Convert seconds to days
-    days = total_seconds / (24 * 3600)
+    days = total_seconds / int(seconds_per_day())
 
     # Return days with three decimal places
     return round(days, 3)
@@ -56,7 +58,7 @@ RJ = radius[np.where(names == "Jupiter")][0]
 
 mass /= MJ
 radius /= RJ
-omega = 2*np.pi/periods
+omega = angular_frequency_from_period(periods)
 
 wJ = omega[np.where(names == "Jupiter")][0]
 omega /= wJ
@@ -95,5 +97,5 @@ def rotation_script_example():
     plt.show()
 
 
-def moment_sampler():
-    return 10 ** kde.resample(1)[0][0]
+def moment_sampler(*, rng=None):
+    return 10 ** kde.resample(1, seed=rng)[0][0]

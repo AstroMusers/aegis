@@ -245,10 +245,30 @@
     let sortColumn = "vmax";
     let sortDirection = -1;
 
+    function coordinateValue(value) {
+      const parts = String(value).trim().split(":");
+      const sign = parts[0].startsWith("-") ? -1 : 1;
+      return sign * (Math.abs(Number(parts[0])) + Number(parts[1]) / 60 + Number(parts[2]) / 3600);
+    }
+
     function renderCatalog() {
       const query = searchInput.value.trim().toLocaleLowerCase();
-      const minimumFrequency = Number(minimumFrequencyInput.value);
-      const maximumFrequency = Number(maximumFrequencyInput.value);
+      const minimumFrequency = minimumFrequencyInput.value === "" ? 0 : Number(minimumFrequencyInput.value);
+      const maximumFrequency = maximumFrequencyInput.value === "" ? Infinity : Number(maximumFrequencyInput.value);
+      const minimumInvalid = minimumFrequencyInput.validity.badInput ||
+        (minimumFrequencyInput.value !== "" && (!Number.isFinite(minimumFrequency) || minimumFrequency < 0));
+      const maximumInvalid = maximumFrequencyInput.validity.badInput ||
+        (maximumFrequencyInput.value !== "" && (!Number.isFinite(maximumFrequency) || maximumFrequency < 0));
+      const reversed = !minimumInvalid && !maximumInvalid && minimumFrequency > maximumFrequency;
+      minimumFrequencyInput.setAttribute("aria-invalid", String(minimumInvalid || reversed));
+      maximumFrequencyInput.setAttribute("aria-invalid", String(maximumInvalid || reversed));
+      if (minimumInvalid || maximumInvalid || reversed) {
+        tableBody.replaceChildren();
+        status.textContent = reversed
+          ? "Minimum frequency cannot exceed maximum frequency."
+          : "Enter nonnegative finite frequency bounds.";
+        return;
+      }
       const visibleRecords = records
         .filter((record) => {
           const matchesName = record.Name.toLocaleLowerCase().includes(query);
@@ -260,7 +280,9 @@
           const rightValue = right[sortColumn];
           const comparison = ["vmax", "Phi (Jy)"].includes(sortColumn)
             ? Number(leftValue) - Number(rightValue)
-            : String(leftValue).localeCompare(String(rightValue));
+            : ["RA (J2000)", "DEC (J2000)"].includes(sortColumn)
+              ? coordinateValue(leftValue) - coordinateValue(rightValue)
+              : String(leftValue).localeCompare(String(rightValue));
           return sortDirection * comparison;
         });
 

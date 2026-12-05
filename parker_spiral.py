@@ -9,8 +9,9 @@ from matplotlib.colors import Normalize
 from matplotlib.cm import ScalarMappable
 from scipy.interpolate import griddata
 
-from radio_module import keplerian
+from radio_module import B_r as radial_magnetic_field, imf as magnetic_field_magnitude, imf_perp as perpendicular_magnetic_field, keplerian, star_surface_b, v_eff as effective_wind_speed
 from repository_paths import get_repository_path
+from tdpy.util import retr_factconv
 from tdpy.verbosity import print
 
 DATA_DIR = get_repository_path()
@@ -28,9 +29,9 @@ def plot_parker_spiral(save=True, show=False):
 
     M = 1.4  # Solar Mass
     R = 1.44  # Solar Radius
+    solar_radii_per_au = int(retr_factconv()['aurs'])  # [R_sun / AU]
     t = 2  # Gyr
-    coeff = 1.89 / (4.6**(-0.655))
-    B0 = coeff * t**(-0.655)  # Gauss
+    B0 = star_surface_b(t, -0.655)  # [G]
     P_rot = 4  # Days
 
     a = 0.049  # AU
@@ -41,34 +42,28 @@ def plot_parker_spiral(save=True, show=False):
     speeds = np.asarray(speeds)
 
     kepler = keplerian(M, ranges)
-    v_eff = np.sqrt(speeds**2 + kepler**2)
+    v_eff = effective_wind_speed(speeds, kepler)
 
     theta = np.linspace(0, 2 * np.pi, 101)
     r, theta = np.meshgrid(ranges, theta)
 
-    B_r = B0 * ((R/215) / r)**2
+    B_r = radial_magnetic_field(B0, R, r)
 
     B_phi = B_r * conversions_constant * r / P_rot / speeds
 
-    B = np.sqrt(B_r**2 + B_phi**2)
+    B = magnetic_field_magnitude(B_r, B_phi)
 
-    alpha = np.arctan(B_phi / B_r)
-    beta = np.arctan(kepler / speeds)
-
-    B_perp = B * abs(np.sin(alpha - beta)) * 1e5  # nT
+    B_perp = perpendicular_magnetic_field(B_r, B_phi, kepler, speeds) * 1e5  # nT
 
     B_perp = np.log10(B_perp)
     B = np.log10(B) + 5  # nT
-
-    x = r * np.cos(theta)
-    y = r * np.sin(theta)
 
     fig, ax = plt.subplots(subplot_kw={'projection': 'polar'}, constrained_layout=True)
     ax.grid(False)
 
     r = np.log10(r)
 
-    masked_values = np.ma.masked_where(r < np.log10(R/215), B_perp)
+    masked_values = np.ma.masked_where(r < np.log10(R/solar_radii_per_au), B_perp)
 
     c = ax.pcolormesh(theta, r, masked_values, shading='gouraud', cmap=colormap)
 
@@ -86,14 +81,12 @@ def plot_parker_spiral(save=True, show=False):
     circle = Circle((0, 0), circle_radius, transform=ax.transData._b, color='w', fill=False, linestyle='-.', linewidth=2)
     ax.add_patch(circle)
 
-    circle2_radius = -r[0][0] + np.log10(R/215)
+    circle2_radius = -r[0][0] + np.log10(R/solar_radii_per_au)
     circle2 = Circle((0, 0), circle2_radius, transform=ax.transData._b, color='red', fill=False, linestyle='-', linewidth=2)
     ax.add_patch(circle2)
 
     dot_radius = np.log10(a)
     dot_angle = 120 * np.pi / 180
-    dot_x = dot_radius * np.cos(dot_angle)
-    dot_y = dot_radius * np.sin(dot_angle)
     ax.scatter(dot_angle, dot_radius, color="red", edgecolor="k")
     ax.text(dot_angle, dot_radius+0.2, r"$\tau$ Boo b", ha="center", va="center", color="yellow", rotation=dot_angle * 180 / np.pi - 90)
 

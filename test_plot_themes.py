@@ -15,7 +15,8 @@ import pytest
 from unittest.mock import Mock, call
 from tdpy.verbosity import print
 
-from tdpy.plotting import apply_plot_theme, configure_plot_style, plot_background_colors, plot_style
+from tdpy.plotting import apply_plot_theme, configure_plot_style, plot_background_colors, plot_style, themed_plot, visual_theme_path
+from tdpy.numerics import has_masked_or_complex_values
 
 
 @pytest.mark.parametrize(
@@ -49,6 +50,24 @@ def test_noir_axis_styles_preserve_tick_and_spine_settings(
     for spine in axis.spines.values():
         spine.set_linewidth.assert_called_once_with(major_width)
 
+def test_native_histogram_dark_theme_preserves_white_file(tmp_path, monkeypatch):
+    import plotter
+
+    monkeypatch.chdir(tmp_path)
+    intensities = [[0.1, 1.0, 10.0]] * 3
+    fields = [1.0, 10.0, 100.0]
+    white = plotter.outcome_dist_hists(intensities, 'both', fields, save=True, return_figure=True)
+    plt.close(white)
+    original = (tmp_path / 'hist.pdf').read_bytes()
+    dark = plotter.outcome_dist_hists(intensities, 'both', fields, save=True,
+                                      typevisuback='dark', return_figure=True)
+    try:
+        assert dark.get_facecolor() == to_rgba('black')
+        assert (tmp_path / 'hist_darktheme.pdf').is_file()
+        assert (tmp_path / 'hist.pdf').read_bytes() == original
+    finally:
+        plt.close(dark)
+
 
 @pytest.fixture
 def plot_functions(tmp_path):
@@ -66,7 +85,8 @@ def plot_functions(tmp_path):
         'np': np, 'pd': pd, 'math': math, 'plt': plt, 'Path': Path, 'deepcopy': deepcopy,
         'Normalize': Normalize, 'ScalarMappable': ScalarMappable, 'Line2D': Line2D, 'ticker': ticker,
         'plot_style': plot_style, 'configure_plot_style': configure_plot_style, 'apply_plot_theme': apply_plot_theme,
-        'print': print,
+        'themed_plot': themed_plot, 'visual_theme_path': visual_theme_path,
+        'print': print, 'has_masked_or_complex_values': has_masked_or_complex_values,
         'IsBurst': True, 'DATA_DIR': tmp_path, 'real_outliers': set(), 'adjust_text': None,
         'smplotlib': None, 'retro_noir': late_style,
         'Freq_1': pd.Series([20.0, 30.0]), 'L_EU_1': pd.Series([0.001, 0.002]),
@@ -78,6 +98,78 @@ def plot_functions(tmp_path):
     }
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), namespace)
     return namespace
+
+
+@pytest.mark.parametrize('magnetic_fields,expected_bins', [
+    ([1.0, 7.0, 30.0], np.logspace(0, 2, 5)),
+    ([1.0, 3.0, 7.0], np.logspace(0, 1, 3)),
+    ([1.0, 10.0, 100.0], np.logspace(0, 2, 5)),
+    ([10.0, 10.0], np.logspace(1, 2, 3)),
+    ([1.0, np.nextafter(100.0, np.inf)],
+     np.array([1.0, np.sqrt(10.0), 10.0, np.sqrt(1000.0), np.nextafter(100.0, np.inf)])),
+    ([np.nextafter(100.0, -np.inf), 100.0],
+     np.array([np.nextafter(100.0, -np.inf), np.sqrt(100000.0), 1000.0])),
+])
+@pytest.mark.parametrize('burst', [True, False])
+def test_native_magnetic_histogram_counts_every_planet(magnetic_fields, expected_bins, burst, monkeypatch):
+    import plotter
+
+    monkeypatch.setattr(plotter, 'IsBurst', burst)
+    original = list(magnetic_fields)
+    figure = plotter.outcome_dist_hists([[0.1, 1.0, 10.0]] * 3, 'both', magnetic_fields, return_figure=True)
+    try:
+        patches = figure.axes[1].patches
+        np.testing.assert_array_equal([patch.get_height() for patch in patches],
+                                      np.histogram(magnetic_fields, bins=expected_bins)[0])
+        np.testing.assert_allclose([patch.get_x() for patch in patches], expected_bins[:-1])
+        assert sum(patch.get_height() for patch in patches) == len(magnetic_fields)
+        assert magnetic_fields == original
+        emission = 'Burst' if burst else 'Quiescent'
+        assert figure.axes[0].get_xlabel() == f'Flux Density of {emission} Emission [Jy]'
+        assert figure.axes[1].get_xlabel() == 'Magnetic Field Strength at the Surface [G]'
+    finally:
+        plt.close(figure)
+
+
+@pytest.mark.parametrize('which,error_index', [('mag', 0), ('kin', 1), ('both', 2)])
+@pytest.mark.parametrize('index', [[0, 1], [10, 20]])
+@pytest.mark.parametrize('zoom', [False, True])
+def test_native_scatter_uses_supplied_errors_without_mutating_inputs(which, error_index, index, zoom):
+    from plotter import scatter_plot
+
+    data = pd.DataFrame({'Names': ['A', 'B'], 'l_mag': ['A', ''], 'l_kin': ['A', ''],
+                         'l_both': ['A', ''], 'x': [20.0, 40.0], 'y_mag': [0.01, 0.02],
+                         'y_kin': [0.03, 0.04], 'y_both': [0.05, 0.06],
+                         'd': [20.0, 30.0], 's': [-2.0, -1.0]}, index=index)
+    before_data = data.copy(deep=True)
+    y_errors = [[np.array([0.001 * (index + 1), 0.002]),
+                 np.array([0.004 * (index + 1), 0.005])] for index in range(3)]
+    x_errors = [np.array([1.0, 2.0]), np.array([3.0, 4.0])]
+    before_y, before_x = deepcopy(y_errors), deepcopy(x_errors)
+    detections = pd.DataFrame({'Name': ['A', 'B'], 'Freq': [20.0, 40.0], 'Flux': [0.05, 0.06]})
+    figure = scatter_plot(data, which, y_errors, x_errors, detections, [1.0] * 4,
+                          zoom=zoom, return_figure=True)
+    try:
+        errorbar = figure.axes[0].containers[-1]
+        horizontal, vertical = errorbar.lines[2]
+        y_values = data[f'y_{which}'].to_numpy()
+        np.testing.assert_allclose(horizontal.get_segments()[0], [[19.0, y_values[0]], [23.0, y_values[0]]])
+        np.testing.assert_allclose(vertical.get_segments()[0],
+                                   [[20.0, y_values[0] - before_y[error_index][0][0]],
+                                    [20.0, y_values[0] + before_y[error_index][1][0]]])
+        if zoom:
+            assert len(horizontal.get_segments()) == len(vertical.get_segments()) == 1
+        else:
+            np.testing.assert_allclose(horizontal.get_segments()[1], [[40.0, y_values[1]], [40.0, y_values[1]]])
+            np.testing.assert_allclose(vertical.get_segments()[1], [[40.0, y_values[1]], [40.0, y_values[1]]])
+        for actual, expected in zip(y_errors, before_y):
+            for actual_bound, expected_bound in zip(actual, expected):
+                np.testing.assert_array_equal(actual_bound, expected_bound)
+        for actual, expected in zip(x_errors, before_x):
+            np.testing.assert_array_equal(actual, expected)
+        pd.testing.assert_frame_equal(data, before_data)
+    finally:
+        plt.close(figure)
 
 
 @pytest.mark.parametrize('kind', ['histogram', 'scatter'])
@@ -134,7 +226,9 @@ def test_plot_functions_honor_requested_theme(plot_functions, monkeypatch, tmp_p
             assert dict(plt.rcParams) == original
             assert len(displayed) == 1
             if save:
-                filename = tmp_path / ('hist.pdf' if kind == 'histogram' else 'zoom.pdf')
+                stem = 'hist' if kind == 'histogram' else 'zoom'
+                theme_tag = '_darktheme' if typeplotback == 'dark' else ''
+                filename = tmp_path / f'{stem}{theme_tag}.pdf'
                 print(f'Reading from {filename}...')
                 assert filename.read_bytes().startswith(b'%PDF-')
                 write_path = filename.name if kind == 'histogram' else filename
@@ -227,6 +321,54 @@ def test_bokeh_plot_rejects_ambiguous_uncertainties(plot_functions, bad_errors):
                                               [np.ones(2), np.ones(2)])
 
 
+@pytest.mark.parametrize('position', [0, 1, 2, 3])
+@pytest.mark.parametrize('invalid_kind', ['masked', 'complex'])
+def test_native_bokeh_uncertainties_use_shared_validation(position, invalid_kind, monkeypatch):
+    pytest.importorskip('bokeh')
+    import plotter
+
+    data = pd.DataFrame({'Names': ['A', 'B'], 'x': [20., 40.],
+                         'y_both': [0.001, 0.01], 's': [-2., -1.]})
+    vectors = [np.full(2, 0.1) for _ in range(4)]
+    vectors[position] = (np.ma.array(vectors[position], mask=[False, True]) if invalid_kind == 'masked'
+                         else vectors[position].astype(complex))
+    y_errors = [[np.ones(2), np.ones(2)] for _ in range(2)] + [vectors[:2]]
+    shared = Mock(wraps=has_masked_or_complex_values)
+    monkeypatch.setattr(plotter, 'has_masked_or_complex_values', shared)
+    with pytest.raises(ValueError, match='complete real vectors'):
+        plotter.scatter_plot_bokeh(data, 'both', y_errors, vectors[2:])
+    assert len(shared.call_args_list) == position + 1
+    assert all(call.args[0] is vector for call, vector in zip(shared.call_args_list, vectors))
+
+
+def test_native_bokeh_uncertainties_preserve_plotted_data(monkeypatch):
+    pytest.importorskip('bokeh')
+    import plotter
+
+    data = pd.DataFrame({'Names': ['A', 'B'], 'l_both': ['A', 'B'], 'x': [20., 40.],
+                         'y_both': [0.001, 0.01], 's': [-2., -1.]})
+    before = data.copy(deep=True)
+    y_errors = [[np.full(2, 0.0001), np.full(2, 0.0002)] for _ in range(3)]
+    x_errors = [np.full(2, 1.), np.full(2, 2.)]
+    originals = [value.copy() for value in y_errors[2] + x_errors]
+    monkeypatch.setattr(plotter, 'has_masked_or_complex_values',
+                        lambda value: np.ma.is_masked(value) or np.iscomplexobj(value))
+    expected = plotter.scatter_plot_bokeh(data, 'both', y_errors, x_errors)
+    shared = Mock(wraps=has_masked_or_complex_values)
+    monkeypatch.setattr(plotter, 'has_masked_or_complex_values', shared)
+    actual = plotter.scatter_plot_bokeh(data, 'both', y_errors, x_errors)
+    expected_data = expected.renderers[0].data_source.data
+    actual_data = actual.renderers[0].data_source.data
+    assert actual_data.keys() == expected_data.keys()
+    for key in actual_data:
+        np.testing.assert_array_equal(actual_data[key], expected_data[key])
+    assert len(shared.call_args_list) == 4
+    assert all(call.args[0] is value for call, value in zip(shared.call_args_list, y_errors[2] + x_errors))
+    pd.testing.assert_frame_equal(data, before)
+    for value, original in zip(y_errors[2] + x_errors, originals):
+        np.testing.assert_array_equal(value, original)
+
+
 def test_bokeh_radio_plot_is_hoverable_and_serializes_without_mutating_inputs(plot_functions):
     pytest.importorskip('bokeh')
     from bokeh.embed import file_html
@@ -244,6 +386,14 @@ def test_bokeh_radio_plot_is_hoverable_and_serializes_without_mutating_inputs(pl
     pd.testing.assert_frame_equal(data, before)
     assert len(figure.select({'type': HoverTool})) == 1
     assert all(grid.grid_line_color is None for grid in figure.grid)
+    assert figure.legend.click_policy == 'hide'
+    source_data = figure.renderers[0].data_source.data
+    np.testing.assert_array_equal(source_data['x'], data['x'])
+    np.testing.assert_array_equal(source_data['y'], data['y_both'])
+    np.testing.assert_allclose(source_data['x_low'], data['x'] - x_errors[0])
+    np.testing.assert_allclose(source_data['x_high'], data['x'] + x_errors[1])
+    np.testing.assert_allclose(source_data['y_low'], data['y_both'] - errors[2][0])
+    np.testing.assert_allclose(source_data['y_high'], data['y_both'] + errors[2][1])
     scatter_renderers = [renderer for renderer in figure.renderers
                          if getattr(renderer, 'glyph', None) is not None
                          and renderer.glyph.__class__.__name__ == 'Scatter']

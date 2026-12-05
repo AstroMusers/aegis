@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Reproduce the tables and figures of Kaya & Daylan (2025), arXiv:2506.04604."""
+"""Generate the tables and figures of Kaya & Daylan (2025), arXiv:2506.04604."""
 
 import argparse
-import hashlib
 import importlib.util
 import json
 import os
@@ -11,6 +10,7 @@ import runpy
 import shutil
 import sys
 
+from tdpy.serialization import file_sha256
 from tdpy.verbosity import print
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -20,6 +20,11 @@ INPUTS = (
     "detectables_both.csv", "observables.npz", "Output Tables/all.csv",
     "Distribution Plots/tau Boo b.pdf",
 )
+SOURCES = (
+    "wind.py", "sketch.py", "parker_spiral.py", "exoplanet_predictions.py",
+    "plotter.py", "extract.py", "visibility.py", "radius_valley.py",
+    "radio_module.py", "rotation_script.py", "coordinate_formatting.py", "repository_paths.py",
+)
 
 
 def copy_input(source, destination):
@@ -27,6 +32,11 @@ def copy_input(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     print(f"Writing to {destination}...")
     shutil.copyfile(source, destination)
+
+
+def verify_source_hashes(source_paths, source_hashes):
+    if any(file_sha256(path) != source_hashes[name] for name, path in source_paths.items()):
+        raise RuntimeError("Reproduction source changed during the run; manifest not written")
 
 
 def summarize_results(directory):
@@ -131,8 +141,10 @@ def main():
     for name in input_names:
         source = REPOSITORY / name
         copy_input(source, directory / name)
-        print(f"Reading from {directory / name}...")
-        hashes[name] = hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        hashes[name] = file_sha256(directory / name)
+    source_paths = {name: REPOSITORY / name for name in SOURCES}
+    source_paths["examples/reproduce_kaya_daylan_2025.py"] = Path(__file__).resolve()
+    source_hashes = {name: file_sha256(path) for name, path in source_paths.items()}
     for name in ("Distribution Plots", "Old Result Tables", "Output Tables"):
         (directory / name).mkdir(exist_ok=True)
     os.environ["AEGIS_PATH"] = str(directory)
@@ -205,6 +217,7 @@ def main():
     summary = summarize_results(directory)
     if not arguments.full:
         check_archived_results(summary)
+    verify_source_hashes(source_paths, source_hashes)
     manifest = {
         "paper": "https://doi.org/10.3847/1538-4357/adde5c",
         "arxiv": "https://arxiv.org/abs/2506.04604v1",
@@ -212,7 +225,7 @@ def main():
         "seed": arguments.seed, "samples_per_planet": arguments.samples if arguments.full else None,
         "versions": {"python": sys.version, "numpy": np.__version__,
                  "pandas": pd.__version__, "matplotlib": matplotlib.__version__},
-        "input_sha256": hashes, "archived_results": archived_summary,
+        "input_sha256": hashes, "source_sha256": source_hashes, "archived_results": archived_summary,
         "results": summary, "figures": figures,
         "table_1": "final-table.csv", "table_2": table_path.name,
     }

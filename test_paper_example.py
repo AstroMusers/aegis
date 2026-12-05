@@ -31,6 +31,17 @@ def test_archived_paper_results():
             example.check_archived_results(changed)
 
 
+def test_reproduction_rejects_changed_source(tmp_path):
+    source = tmp_path / 'wind.py'
+    source.write_text('before', encoding='utf-8')
+    source_paths = {'wind.py': source}
+    source_hashes = {'wind.py': hashlib.sha256(source.read_bytes()).hexdigest()}
+    example.verify_source_hashes(source_paths, source_hashes)
+    source.write_text('after', encoding='utf-8')
+    with pytest.raises(RuntimeError, match='source changed'):
+        example.verify_source_hashes(source_paths, source_hashes)
+
+
 def test_fresh_reproduction_does_not_require_archived_outputs(tmp_path, monkeypatch):
     repository = tmp_path / 'inputs'
     repository.mkdir()
@@ -113,6 +124,9 @@ example.main()
     assert manifest['mode'] == 'fresh Monte Carlo'
     assert manifest['archived_results'] is None
     assert set(manifest['input_sha256']) == set(example.INPUTS[:4])
+    assert manifest['source_sha256']['wind.py'] == hashlib.sha256((repository / 'wind.py').read_bytes()).hexdigest()
+    assert manifest['source_sha256']['exoplanet_predictions.py'] == hashlib.sha256(
+        (repository / 'exoplanet_predictions.py').read_bytes()).hexdigest()
     assert (output / 'final-table.csv').is_file()
     assert not (repository / 'Output Tables').exists()
 

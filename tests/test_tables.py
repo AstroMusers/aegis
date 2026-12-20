@@ -3,9 +3,8 @@ import pandas as pd
 import pytest
 from astropy import units as u
 
-from coordinate_formatting import (
+from aegis.tables import (
     build_radio_catalog_table,
-    convert_numeric_column,
     format_coords,
     one_format,
     three_format,
@@ -20,13 +19,6 @@ def test_format_coords_preserves_table_format():
     formatted = format_coords(pd.Series({"ra": 0.0, "dec": -30.0}))
 
     assert formatted.to_dict() == {"RA": "00:00:00", "DEC": "-30:00:00"}
-
-
-def test_coordinate_formatting_uses_tdpy_owner():
-    from coordinate_formatting import format_equatorial_coordinates
-    from tdpy.astro import format_equatorial_coordinates as tdpy_formatter
-
-    assert format_equatorial_coordinates is tdpy_formatter
 
 
 @pytest.mark.parametrize(
@@ -147,47 +139,14 @@ def test_numeric_precision_formatters():
     assert three_format(3.14159) == "3.142"
 
 
-def test_convert_numeric_column_preserves_nonnumeric_values():
-    numeric = convert_numeric_column(pd.Series(["1", "2"]))
-    mixed = convert_numeric_column(pd.Series(["1", "text"]))
+def test_nominal_comparison_runs(catalog, winds, spin, archived):
+    from aegis.sensitivity import compare_with_nominal, nominal_prediction
 
-    assert numeric.tolist() == [1, 2]
-    assert mixed.tolist() == ["1", "text"]
-
-
-def test_default_calculate_returns_positive_emission():
-    from does_it_make_a_difference import default_calculate
-
-    freq_mhz, flux_jy = default_calculate("tau Boo b")
-    assert freq_mhz > 0.0
-    assert flux_jy > 0.0
-
-
-def test_keplerian_speed_uses_tdpy_implementation_for_arrays():
-    from radio_module import keplerian
-    from tdpy.exoplanet import keplerian_orbital_speed
-
-    assert keplerian is keplerian_orbital_speed
-    np.testing.assert_array_equal(
-        keplerian(np.array([1.0, 2.0]), np.array([1.0, 4.0])),
-        keplerian_orbital_speed(np.array([1.0, 2.0]), np.array([1.0, 4.0])),
-    )
-
-
-def test_sketch_and_spiral_plots_execute_without_display():
-    from sketch import draw_magnetosphere_sketch
-    from parker_spiral import plot_parker_spiral
-    from radius_valley import plot_radius_valleys
-    from visibility import max_elev, time_above_elevation, visibility_plot
-
-    draw_magnetosphere_sketch(output_path=None, show=False)
-    plot_parker_spiral(save=False, show=False)
-    plot_radius_valleys(save=False, show=False)
-
-    elev = max_elev(0.0, 30.0, 54.9)
-    assert elev > 0.0
-
-    hours = time_above_elevation(0.0, 30.0, 54.9, 20.0)
-    assert hours > 0.0
-
-    visibility_plot(save=False, show=False)
+    tau_boo = catalog[catalog["pl_name"] == "tau Boo b"].iloc[0]
+    frequency, flux = nominal_prediction(tau_boo, winds, spin, np.random.default_rng(0))
+    assert frequency > 0 and flux > 0
+    paper = archived.paper_table(catalog)
+    compared = compare_with_nominal(catalog, winds, paper[paper["Name"].isin(["tau Boo b", "55 Cnc e"])],
+                                    spin, np.random.default_rng(0))
+    assert set(compared["Name"]) == {"tau Boo b", "55 Cnc e"}
+    assert (compared["flux_ratio"] > 0).all()

@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from publish_radio_catalog import CATALOG_COLUMNS, publish_radio_catalog
+from aegis.site import CATALOG_COLUMNS, publish_radio_catalog
 from tdpy.verbosity import print
 
 
@@ -119,7 +119,7 @@ def test_publisher_optional_physicality_check_rejects_invalid_predictions(
 
 
 def test_catalog_page_exposes_accessible_filters_and_sorting() -> None:
-    page_path = Path(__file__).parent / "docs" / "index.html"
+    page_path = Path(__file__).resolve().parents[1] / "docs" / "index.html"
     print(f"Reading from {page_path}...")
     page = page_path.read_text(encoding="utf-8")
 
@@ -156,7 +156,7 @@ def test_catalog_filter_boundaries_and_coordinate_sorting() -> None:
             if self.inside_script:
                 self.parts.append(data)
 
-    page_path = Path(__file__).parent / 'docs' / 'index.html'
+    page_path = Path(__file__).resolve().parents[1] / "docs" / 'index.html'
     print(f'Reading from {page_path}...')
     parser = ScriptCollector()
     parser.feed(page_path.read_text(encoding='utf-8'))

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from tdpy.statistics import percentile_triplet
 
-from radio_module import max_freq
+from aegis.physics import max_freq
 
 
 @dataclass(frozen=True)

@@ -1,4 +1,7 @@
+"""Figure 10: planet radius against predicted surface field, split by irradiation."""
+
 from pathlib import Path
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
@@ -6,27 +9,27 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.text import Text
 import pandas as pd
-from repository_paths import get_repository_path
 from tdpy.verbosity import print
 
-DATA_DIR = get_repository_path()
+from aegis.physics import field_from_max_freq
 MAIN_TEXT_FONT_SIZE = 10  # [pt]
 PAPER_COLUMN_WIDTH_INCHES = 3.39375  # [in]
 
 
-def plot_radius_valleys(save=True, show=False, typefileplot="png"):
+def plot_radius_valleys(df, df2, output_directory=None, show=False, typefileplot="png"):
+    """Return the three-panel and single-panel radius-valley figures.
+
+    ``df`` is the NASA catalog and ``df2`` the table of escaping planets
+    (``tables/all.csv``). With ``output_directory``, the figures are saved there as
+    ``valleys`` and ``single_valley``.
+    """
     if typefileplot not in {"png", "pdf"}:
         raise ValueError("typefileplot must be 'png' or 'pdf'")
+    save = output_directory is not None
 
-    filename = str(DATA_DIR / "NASA3004.csv")
-    print(f"Reading from {filename}...")
-    df = pd.read_csv(filename, comment="#")
-    predictions_path = DATA_DIR / "Output Tables" / "all.csv"
-    print(f"Reading from {predictions_path}...")
-    df2 = pd.read_csv(predictions_path)
     reachers = df[df["pl_name"].isin(df2["Name"])]
     enough_data = reachers[["pl_name", "pl_bmassj", "pl_radj", "pl_orbsmax", "sy_dist", "st_age", "pl_orbper"]].copy()
-    enough_data.rename(columns={"pl_name": "Name"}, inplace=True)
+    enough_data = enough_data.rename(columns={"pl_name": "Name"})
     merged = pd.merge(enough_data, df2, on="Name")
 
     orbital_distance_limit = 0.1  # [AU]
@@ -39,7 +42,7 @@ def plot_radius_valleys(save=True, show=False, typefileplot="png"):
     ]
 
     radii = np.array(merged_close["pl_radj"]) * jupiter_to_earth_radius  # [R_earth]
-    bFields = np.array(merged_close["Max. Frequency [MHz]"] * 14 / 40)  # [G]
+    bFields = np.array(field_from_max_freq(merged_close["Max. Frequency [MHz]"] * 1e6))  # [G]
     pers = np.array(merged_close["pl_orbper"])  # [days]
 
     irradiance = np.array(7.02e-2 * (merged_close["st_age"] / solar_age) ** (-1.74) / merged_close["pl_orbsmax"]**2)
@@ -117,12 +120,11 @@ def plot_radius_valleys(save=True, show=False, typefileplot="png"):
     plt.subplots_adjust(hspace=0.05, wspace=0.05)
 
     if save:
-        output_path = DATA_DIR / f"valleys.{typefileplot}"
+        output_path = Path(output_directory) / f"valleys.{typefileplot}"
         print(f"Writing to {output_path}...")
-        plt.savefig(output_path, dpi=300 if typefileplot == "png" else None)
+        fig.savefig(output_path, dpi=300 if typefileplot == "png" else None)
     if show:
         plt.show()
-    plt.close(fig)
 
     # Begin single valley plot
     colors = np.where(pers > np.median(pers), color1, color2)
@@ -158,15 +160,10 @@ def plot_radius_valleys(save=True, show=False, typefileplot="png"):
         text.set_fontsize(MAIN_TEXT_FONT_SIZE)
     fig2.tight_layout()
     if save:
-        output_path = DATA_DIR / f"single_valley.{typefileplot}"
+        output_path = Path(output_directory) / f"single_valley.{typefileplot}"
         print(f"Writing to {output_path}...")
-        plt.savefig(output_path, dpi=300 if typefileplot == "png" else None)
+        fig2.savefig(output_path, dpi=300 if typefileplot == "png" else None)
     if show:
         plt.show()
-    plt.close(fig2)
     return fig, fig2
-
-
-if __name__ == "__main__":
-    plot_radius_valleys(show=True)
 

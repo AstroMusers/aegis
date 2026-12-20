@@ -3,22 +3,17 @@
 
 import argparse
 from pathlib import Path
-import sys
-
-REPOSITORY_PATH = Path(__file__).resolve().parents[1]
-if str(REPOSITORY_PATH) not in sys.path:
-    sys.path.insert(0, str(REPOSITORY_PATH))
 
 import matplotlib.pyplot as plt
 import numpy as np
 from tdpy.verbosity import print
 
-from radio_module import max_freq
-from magnetic_field_inference import infer_surface_field
-from repository_paths import get_repository_path
+from aegis import paths
+from aegis.inference import infer_surface_field
+from aegis.physics import max_freq
 
 
-DATA_DIR = get_repository_path()
+OUTPUT_DIR = paths.repository_path() / "output"
 TRUE_FIELD_GAUSS = 24.0  # [G], assumed synthetic truth
 MEASUREMENT_UNCERTAINTY_MHZ = 2.0  # [MHz], assumed synthetic uncertainty
 
@@ -29,7 +24,7 @@ def main():
     parser.add_argument("--burn-count", type=int, default=600)
     parser.add_argument("--chain-count", type=int, default=4)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--output", type=Path, default=DATA_DIR / "visuals" / "magnetic_field_posterior.png")
+    parser.add_argument("--output", type=Path, default=OUTPUT_DIR / "magnetic_field_posterior.png")
     arguments = parser.parse_args()
 
     rng = np.random.default_rng(arguments.seed)
@@ -44,7 +39,7 @@ def main():
         sample_count=arguments.sample_count,
         burn_count=arguments.burn_count,
         seed=arguments.seed,
-        pathbase=str(DATA_DIR / "data" / "pcat_cutoff_field"),
+        pathbase=str(OUTPUT_DIR / "pcat_cutoff_field"),
     )
     lower_field, median_field, upper_field = posterior.field_interval_gauss
     print(

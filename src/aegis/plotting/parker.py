@@ -1,42 +1,42 @@
-from pathlib import Path
-import numpy as np
-import matplotlib as mpl
-import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, FancyArrowPatch
-from matplotlib.lines import Line2D
-import pandas as pd
-from matplotlib.colors import Normalize
-from matplotlib.cm import ScalarMappable
-from scipy.interpolate import griddata
+"""Figure 4: perpendicular interplanetary magnetic field around tau Boo b."""
 
-from radio_module import B_r as radial_magnetic_field, imf as magnetic_field_magnitude, imf_perp as perpendicular_magnetic_field, keplerian, star_surface_b, v_eff as effective_wind_speed
-from repository_paths import get_repository_path
-from tdpy.util import retr_factconv
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.cm import ScalarMappable
+from matplotlib.colors import Normalize
+from matplotlib.lines import Line2D
+from matplotlib.patches import Circle, FancyArrowPatch
+from scipy.interpolate import griddata
 from tdpy.verbosity import print
 
-DATA_DIR = get_repository_path()
+from aegis.physics import (
+    B_r as radial_magnetic_field,
+    SOLAR_RADII_PER_AU,
+    imf as magnetic_field_magnitude,
+    imf_perp as perpendicular_magnetic_field,
+    keplerian,
+    star_surface_b,
+    v_eff as effective_wind_speed,
+)
+
+# tau Boo system parameters adopted for the figure.
+STAR_MASS = 1.4  # [M_sun]
+STAR_RADIUS = 1.44  # [R_sun]
+STAR_AGE = 2  # [Gyr]
+STAR_ROTATION_PERIOD = 4  # [d]
+PLANET_ORBIT = 0.049  # [AU]
+# 2 pi times the AU in km divided by a day in s, so that B_phi = B_r * C r / (P v).
+CONVERSIONS_CONSTANT = 2 * np.pi * 1731
 
 
-def plot_parker_spiral(save=True, show=False):
-    input_path = DATA_DIR / "taub_wind.npz"
-    print(f"Reading from {input_path}...")
-    data = np.load(input_path)
-
-    ranges = data["ranges"]
-    speeds = data["speeds"]
-
+def plot_parker_spiral(ranges, speeds, output_path=None, show=False):
+    """Map ``B_perp`` [nT] from the tau Boo wind profile ``speeds`` [km/s] at ``ranges`` [AU]."""
     colormap = "viridis"
 
-    M = 1.4  # Solar Mass
-    R = 1.44  # Solar Radius
-    solar_radii_per_au = int(retr_factconv()['aurs'])  # [R_sun / AU]
-    t = 2  # Gyr
-    B0 = star_surface_b(t, -0.655)  # [G]
-    P_rot = 4  # Days
-
-    a = 0.049  # AU
-
-    conversions_constant = 2 * np.pi * 1731
+    M, R, a, P_rot = STAR_MASS, STAR_RADIUS, PLANET_ORBIT, STAR_ROTATION_PERIOD
+    solar_radii_per_au = SOLAR_RADII_PER_AU
+    B0 = star_surface_b(STAR_AGE, -0.655)  # [G]
+    conversions_constant = CONVERSIONS_CONSTANT
 
     ranges = np.asarray(ranges)
     speeds = np.asarray(speeds)
@@ -109,8 +109,7 @@ def plot_parker_spiral(save=True, show=False):
     fig.legend((line1,), ("Orbit",), frameon=True, shadow=True, facecolor=dot_color, labelcolor="w", ncol=1)
     fig.legend((line2,), ("Stellar Surface",), frameon=True, shadow=True, labelcolor="k", ncol=1, loc=2)
 
-    if save:
-        output_path = DATA_DIR / "parker_spiral.pdf"
+    if output_path is not None:
         print(f"Writing to {output_path}...")
         fig.savefig(output_path, dpi=300)
 
@@ -127,6 +126,3 @@ def add_curved_arrow(ax, radius, start_angle, end_angle):
                             arrowstyle='->', mutation_scale=15)
     ax.add_patch(arrow)
 
-
-if __name__ == "__main__":
-    plot_parker_spiral(show=True)

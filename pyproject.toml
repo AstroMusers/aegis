@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegis"
+version = "1.0.0"
+description = "Radio emission predictions for exoplanet aurorae from the cyclotron maser instability"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "adjustText>=1.3",
+    "astropy>=6.1",
+    "matplotlib>=3.9",
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "scipy>=1.13",
+    "tdpy @ git+https://github.com/tansudaylan/tdpy.git@490fc21742c88f5c2832bfde020186ee5ae9a050",
+]
+
+[project.optional-dependencies]
+inference = ["pcat @ git+https://github.com/tansudaylan/pcat.git@dacf0a766bea8c969c7ecab87368d4e2afb90ea2"]
+interactive = ["bokeh>=3.4"]
+style = ["smplotlib>=0.0.9"]
+test = ["pytest>=8", "pillow>=10"]
+
+[project.scripts]
+aegis = "aegis.cli:main"
+
+[project.urls]
+Paper = "https://doi.org/10.3847/1538-4357/adde5c"
+Source = "https://github.com/AstroMusers/aegis"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: runs the full reproduction or a large Monte Carlo"]
+filterwarnings = ["ignore::DeprecationWarning:adjustText.*"]

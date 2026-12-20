@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
 import json
 import math
@@ -10,7 +9,7 @@ from pathlib import Path
 
 from tdpy.verbosity import print
 
-from repository_paths import get_repository_path
+from aegis import paths
 
 
 CATALOG_COLUMNS = ("Name", "RA (J2000)", "DEC (J2000)", "vmax", "Phi (Jy)")
@@ -23,10 +22,9 @@ def publish_radio_catalog(
     boolcheckphys: bool = False,
 ) -> tuple[Path, Path]:
     """Write catalog CSV and JSON files for the static website."""
-    repository_path = get_repository_path()
-    source_path = Path(source_path) if source_path is not None else repository_path / "append_table.csv"
+    source_path = Path(source_path) if source_path is not None else paths.archive_dir() / "append_table.csv"
     output_directory = (
-        Path(output_directory) if output_directory is not None else repository_path / "docs"
+        Path(output_directory) if output_directory is not None else paths.repository_path() / "docs"
     )
 
     print(f"Reading from {source_path}...")
@@ -63,19 +61,3 @@ def publish_radio_catalog(
         json.dump(rows, output_file, ensure_ascii=False, indent=2)
         output_file.write("\n")
     return csv_path, json_path
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--check-physicality",
-        action="store_true",
-        help="check predicted frequency and flux values before publishing",
-    )
-    arguments = parser.parse_args()
-    publish_radio_catalog(boolcheckphys=arguments.check_physicality)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

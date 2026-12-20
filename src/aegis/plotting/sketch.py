@@ -1,12 +1,10 @@
-from pathlib import Path
+"""Figure 1: magnetosphere, emission cone and stellar wind (schematic)."""
+
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle, Arc
-from repository_paths import get_repository_path
 from tdpy.verbosity import print
-
-DATA_DIR = get_repository_path()
 
 
 # Note! By convention, polar angle is measured from the equator instead of the poles. Caution is required when using mainstream physics conventions
@@ -22,6 +20,7 @@ def distorted_field_line(theta, r_0, r_s):
     return r_0 * np.cos(theta)**2 * f_theta
 
 
+@mpl.rc_context({"font.size": 18})
 def draw_magnetosphere_sketch(output_path=None, show=False):
     # Example R_mp
     r_s = 3.84
@@ -32,7 +31,6 @@ def draw_magnetosphere_sketch(output_path=None, show=False):
     # Generate field lines for different values of r_0
     r_0_values = np.linspace(r_s / 100, r_s, 10)
 
-    plt.rcParams["font.size"] = 18
     fig, ax = plt.subplots(figsize=(7, 5))
 
     planet_radius = 1
@@ -49,10 +47,7 @@ def draw_magnetosphere_sketch(output_path=None, show=False):
         xs.append(x)
         ys.append(y)
 
-        if i == len(r_0_values) - 1:
-            ax.scatter(x, y, color="k", marker="_", s=2)
-        else:
-            ax.scatter(x, y, color="k", marker="_", s=2)
+        ax.scatter(x, y, color="k", marker="_", s=2)
 
     planet = Circle((0, 0), planet_radius, facecolor='xkcd:sea', edgecolor="k", alpha=0.9)
     ax.add_patch(planet)
@@ -132,6 +127,3 @@ def draw_magnetosphere_sketch(output_path=None, show=False):
         plt.close(fig)
     return fig
 
-
-if __name__ == "__main__":
-    draw_magnetosphere_sketch(show=True)

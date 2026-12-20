@@ -1,0 +1,16 @@
+{
+  "input_planets": 1579,
+  "escaping_planets": 1111,
+  "escaping_percent": 70.4,
+  "above_ionosphere": 532,
+  "above_ionosphere_percent_of_escaping": 47.9,
+  "above_ionosphere_beyond_0.1_au": 88,
+  "ground_candidates": 16,
+  "average_relative_errors": {
+    "frequency_lower": 0.2513539747103707,
+    "frequency_upper": 6.67895319767808,
+    "flux_lower": 0.39225816274763875,
+    "flux_upper": 2.3023279423048097
+  },
+  "note": "Converted from the pre-package df1.csv, all.npz and observables.npz. Kinetic-only flux percentiles are empty because the legacy file stored the magnetic ones in their place; field_gauss and semi_major_axis_au hold each planet's final Monte Carlo draw; plasma frequencies were not stored."
+}

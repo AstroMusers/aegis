@@ -141,7 +141,8 @@ class Results:
             "flux_upper_jy": self.upper_error("flux_both_jy"),
         }).rename(columns=PAPER_TABLE_COLUMNS)
         coordinates = catalog.set_index("pl_name").loc[table["Name"], ["ra", "dec"]].reset_index()
-        formatted = coordinates.apply(format_coords, axis=1)
+        formatted = coordinates.apply(format_coords, axis=1) if len(coordinates) else \
+            pd.DataFrame({"RA": [], "DEC": []})
         table.insert(1, "RA (J2000)", formatted["RA"].to_numpy())
         table.insert(2, "DEC (J2000)", formatted["DEC"].to_numpy())
         return table.sort_values(by="Max. Flux Density [Jy]", ascending=False)
@@ -177,8 +178,9 @@ def _write_csv(table: pd.DataFrame, path: Path) -> None:
     table.to_csv(path, index=False)
 
 
-def _geometric_mean(values) -> float:
-    return float(np.exp(np.mean(np.log(np.asarray(values, dtype=float)))))
+def _geometric_mean(values) -> float | None:
+    values = np.asarray(values, dtype=float)
+    return float(np.exp(np.mean(np.log(values)))) if values.size else None
 
 
 def population_summary(predictions: pd.DataFrame, input_planets: int) -> dict:

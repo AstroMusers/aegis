@@ -27,7 +27,7 @@ With conda, `conda env create -f environment.yml` does both steps.
 | `results/kaya_daylan_2025/` | The archived predictions and tables of the paper |
 | `examples/` | Paper reproduction and magnetic-field inference, as scripts and notebooks |
 | `docs/` | The searchable radio-catalog website |
-| `tests/` | The test suite (`python -m pytest`) |
+| `tests/` | The test suite (`python -m pytest`; set `AEGIS_LIVE_ARCHIVE=1` to include the tests that query the archive) |
 
 Commands write into `output/`, which Git ignores. `AEGIS_PATH` may point to
 another checkout that contains `data/` and `results/`.
@@ -55,9 +55,48 @@ print(results.summary)
 plotting.scatter_plot(results, load_telescopes(), return_figure=True).savefig("population.pdf")
 ```
 
+### Latest NASA Exoplanet Archive parameters
+Aegis can query the archive's [TAP service](https://exoplanetarchive.ipac.caltech.edu/docs/TAP/usingTAP.html)
+directly, using the Planetary Systems Composite Parameters table (`pscomppars`).
+This needs network access to `exoplanetarchive.ipac.caltech.edu`.
+
+```bash
+aegis planets "tau Boo b" "55 Cnc e" "AU Mic c"   # model named planets with today's parameters
+aegis fetch                                         # save today's sample as data/NASA[DDMM].csv
+aegis predict --latest --output output/latest       # run the whole model on today's sample
+```
+
+`aegis planets` prints each planet's maximum frequency, flux density, surface
+field, and the telescopes that could detect it; add `--output DIR` to keep the
+full results and `--figures` for the distribution plots. Names are matched
+exactly as the archive writes them, and a near miss such as `"Tau Boo b"` is
+answered with a suggestion. Named planets are not filtered by the paper's
+selection, but a planet missing a parameter the model needs (for example the
+stellar age) stops the run with an explanation, unless `--skip-incomplete` is
+given. The stellar wind is solved afresh for each host star.
+
+`aegis fetch` and `aegis predict --latest` apply the paper's selection, as recorded
+in the header of `data/NASA3004.csv`: uncontroversial planets below 13 Jupiter
+masses with a measured density, around stars cooler than 7,000 K with a known
+age, radius, and mass, within 300 pc. `aegis fetch --no-cuts` keeps every
+confirmed planet. Saved tables record the query and the time of the download.
+
+From Python:
+
+```python
+from aegis import archive, pipeline
+
+results = pipeline.predict_planets(["tau Boo b", "55 Cnc e"])
+results.predictions        # one row per planet with escaping emission
+results.draws["tau Boo b"] # every escaping Monte Carlo draw
+
+catalog = archive.fetch_catalog()                    # today's sample as a DataFrame
+archive.fetch_catalog(["tau Boo b"])                 # named planets, all columns
+```
+
 ### Using another sample
-Download a NASA Exoplanet Archive table with the required system parameters
-and save it as `NASA[sample].csv`, where `[sample]` is usually the download
+Any NASA Exoplanet Archive table with the columns of `data/NASA3004.csv` can be
+used. Save it as `NASA[sample].csv`, where `[sample]` is usually the download
 date in DDMM format. Then
 
 ```bash
@@ -211,6 +250,7 @@ contains the 1,111 archived predictions and can be opened offline.
 | `aegis.pipeline` | The workflow stages |
 | `aegis.plotting` | Figures |
 | `aegis.reproduce`, `aegis.cli` | Paper reproduction and the `aegis` command |
+| `aegis.archive` | Queries of the live NASA Exoplanet Archive |
 | `aegis.inference`, `aegis.sensitivity`, `aegis.site` | Field inference, nominal comparison, radio catalog |
 
 ## Radio catalog
